@@ -69,6 +69,8 @@ const lista = name => {
 const colorDe = (name, v) => (lista(name).find(o => o.valor === v) || {}).color || null;
 function textOn(hex){ if(!hex) return "#303030"; const n=parseInt(hex.slice(1),16); const r=n>>16,g=(n>>8)&255,b=n&255; return (0.299*r+0.587*g+0.114*b) > 150 ? "#303030" : "#FAF4EE"; }
 const chip = (name, v) => { if (!v) return ""; const c = colorDe(name, v) || "#F6F6F4"; return `<span class="chip" style="background:${c};color:${textOn(c)}">${esc(v)}</span>`; };
+// Un post ya publicado se pinta en verde en la parrilla (toda la fila en la tabla, toda la tarjeta en el celular)
+const esPublicado = v => /^publicad[oa]$/i.test(String(v || "").trim());
 
 const COLS = [
   {k:"fecha", label:"Fecha", type:"date", w:140, sticky:true},
@@ -576,7 +578,7 @@ function renderBody(){
   if (isMobile()) {
     $("cards").innerHTML = rows.length ? rows.map(p => {
       const u = thumbUrl(p.imagen_path);
-      return `<li><div class="pcard" data-open="${p.id}" role="button" tabindex="0" aria-label="Abrir post del ${fmtCorto(p.fecha)}">
+      return `<li><div class="pcard${esPublicado(p.status) ? " publicado" : ""}" data-open="${p.id}" role="button" tabindex="0" aria-label="Abrir post del ${fmtCorto(p.fecha)}">
         <span class="pthumb${u ? " has" : ""}" style="${u ? `background-image:url('${esc(u)}')` : ""}">${u ? "" : "＋"}</span>
         <span class="pbody">
           <span class="pdate">${esc(p.dia ? p.dia + " · " : "")}${fmtCorto(p.fecha)}${p.semana ? " · " + esc(p.semana) : ""}</span>
@@ -589,7 +591,7 @@ function renderBody(){
     }).join("") : `<li class="empty-state">${emptyMsg}</li>`;
     return;
   }
-  $("tbody").innerHTML = rows.length ? rows.map(p => `<tr data-id="${p.id}">${COLS.map(c => `<td class="c-${c.k}${c.sticky ? " sticky" : ""}">${cellHtml(p, c)}</td>`).join("")}<td class="c-acc"><button class="icon-btn" data-edit="${p.id}" title="Abrir editor" aria-label="Abrir editor">✎</button><button class="icon-btn" data-del="${p.id}" title="Eliminar post" aria-label="Eliminar post">🗑</button></td></tr>`).join("")
+  $("tbody").innerHTML = rows.length ? rows.map(p => `<tr data-id="${p.id}"${esPublicado(p.status) ? ` class="publicado"` : ""}>${COLS.map(c => `<td class="c-${c.k}${c.sticky ? " sticky" : ""}">${cellHtml(p, c)}</td>`).join("")}<td class="c-acc"><button class="icon-btn" data-edit="${p.id}" title="Abrir editor" aria-label="Abrir editor">✎</button><button class="icon-btn" data-del="${p.id}" title="Eliminar post" aria-label="Eliminar post">🗑</button></td></tr>`).join("")
     : `<tr><td colspan="${COLS.length + 1}" class="td-vacio"><div class="vacio"><img src="icons/motivo-flor.svg" alt="" width="132" height="120"><p>${emptyMsg}</p></div></td></tr>`;
 }
 $("cards").addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target.matches(".pcard")) { e.preventDefault(); e.target.click(); } });
@@ -601,6 +603,7 @@ $("tbody").addEventListener("change", e => {
   const p = posts.find(x => x.id === id);
   if (k === "fecha" && v && p) { if (!p.dia) patch.dia = diaDe(v); if (!p.mes) patch.mes = mesDe(v); }
   if (el.tagName === "SELECT") { const c = COLS.find(x => x.k === k); const col = colorDe(c.list, v); el.className = v && col ? "chip-sel" : ""; el.style.cssText = col ? `background:${col};color:${textOn(col)}` : ""; }
+  if (k === "status") tr.classList.toggle("publicado", esPublicado(v));   // el verde se ve al instante, sin esperar a que termine de guardar
   savePatch(id, patch, k === "fecha" && (patch.dia || patch.mes));
 });
 $("tbody").addEventListener("click", e => {
