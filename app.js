@@ -71,6 +71,9 @@ function textOn(hex){ if(!hex) return "#303030"; const n=parseInt(hex.slice(1),1
 const chip = (name, v) => { if (!v) return ""; const c = colorDe(name, v) || "#F6F6F4"; return `<span class="chip" style="background:${c};color:${textOn(c)}">${esc(v)}</span>`; };
 // Un post ya publicado se pinta en verde en la parrilla (toda la fila en la tabla, toda la tarjeta en el celular)
 const esPublicado = v => /^publicad[oa]$/i.test(String(v || "").trim());
+// Y uno terminado (listo, falta publicarlo) se pinta en azul
+const esTerminado = v => /^terminad[oa]$/i.test(String(v || "").trim());
+const claseFila = s => esPublicado(s) ? "publicado" : esTerminado(s) ? "terminado" : "";
 
 const COLS = [
   {k:"fecha", label:"Fecha", type:"date", w:140, sticky:true},
@@ -80,6 +83,7 @@ const COLS = [
   {k:"tipo", label:"Tipo de post", type:"list", list:"tipo", w:140},
   {k:"pilar", label:"Pilar / Categoría", type:"list", list:"pilar", w:190},
   {k:"status", label:"Status", type:"list", list:"status", w:140},
+  {k:"responsable", label:"Responsable", type:"persona", w:176},
   {k:"imagen_path", label:"Imagen", type:"thumb", w:64},
   {k:"publicacion", label:"Publicación", type:"long", w:220},
   {k:"copy", label:"Copy", type:"long", w:220},
@@ -94,6 +98,13 @@ const isMobile = () => window.matchMedia("(max-width:760px)").matches;
 /* ---------- Estado ---------- */
 let user = null, posts = [], filters = {}, sortKey = "fecha", sortDir = 1, view = "parrilla";
 let comentarios = [], pendingRender = false, current = null, pendingFile = null, pendingUrl = null, channel = null;
+// Responsable y avisos: se encienden solos cuando la base ya tiene la columna «responsable» y la tabla «avisos».
+// Mientras no existan, la app se ve y funciona igual que antes (sin columna, sin «Lo mío» y sin campanita).
+let hayAvisos = false, avisos = [], canalAvisos = null;
+const TITULO_APP = document.title;
+const miCorreo = () => ((user && user.email) || "").toLowerCase();
+const conResp = () => posts.length ? Object.prototype.hasOwnProperty.call(posts[0], "responsable") : hayAvisos;
+const colsVisibles = () => conResp() ? COLS : COLS.filter(c => c.k !== "responsable");
 
 /* ---------- Imágenes: URLs firmadas con caché y miniaturas ---------- */
 const URL_KEY = "parrilla-urls-v1";
@@ -141,6 +152,7 @@ function errMsg(e){
   if (/exceeded the maximum|too large|413/i.test(m)) return "La imagen es demasiado pesada. Usa una de menos de 20 MB.";
   if (/rate limit|rate exceeded|too many/i.test(m)) return "Se enviaron demasiados correos en poco tiempo. Espera un rato e intenta de nuevo, o pide al administrador que revise la configuración de correo.";
   if (/Database error saving new user|correo_no_autorizado/i.test(m)) return "Ese correo no está en la lista del equipo. Pide que lo agreguen en Ajustes → Equipo.";
+  if (/responsable_no_es_del_equipo/i.test(m)) return "Esa persona ya no está en el equipo. Elige a alguien más como responsable.";
   return m || "Algo falló. Intenta de nuevo.";
 }
 const fmtCorto = f => { if(!f) return "Sin fecha"; const [y,m,d]=f.split("-"); return `${+d} ${MESES[+m-1].slice(0,3).toLowerCase()}`; };
@@ -246,7 +258,7 @@ sb.auth.onAuthStateChange((event, session) => {
   if (event === "PASSWORD_RECOVERY") { hideBoot(); $("auth").classList.add("hidden"); $("app").classList.add("hidden"); $("recover").classList.remove("hidden"); return; }
   const u = session ? session.user : null;
   if (u && (!user || user.id !== u.id)) { user = u; start(); }
-  else if (!u) { user = null; if (channel) { sb.removeChannel(channel); channel = null; } showAuth(); }
+  else if (!u) { user = null; if (channel) { sb.removeChannel(channel); channel = null; } if (canalAvisos) { sb.removeChannel(canalAvisos); canalAvisos = null; } avisos = []; hayAvisos = false; pintarCampana(); showAuth(); }
 });
 
 /* ---------- Arranque ---------- */
@@ -259,8 +271,8 @@ async function start(){
   setView(location.hash.replace("#","") || "parrilla");
   const { data: yo, error: e1 } = await sb.from("miembros").select("email").limit(1);
   if (e1 || !yo || !yo.length) banner("Tu correo (" + user.email + ") todavía no está en el equipo. Pide a alguien del equipo que lo agregue en Ajustes → Equipo y vuelve a abrir la app.");
-  await Promise.all([loadOpciones(), loadPosts(), loadTeam(), loadComentarios(), loadPerfiles()]);
-  subscribe();
+  await Promise.all([loadOpciones(), loadPosts(), loadTeam(), loadComentarios(), loadPerfiles(), loadAvisos()]);
+  subscribe(); suscribirAvisos();
 }
 async function loadOpciones(){
   const { data, error } = await sb.from("opciones").select("*").order("orden");
@@ -317,7 +329,12 @@ function subscribe(){
     })
     .subscribe();
 }
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && user) loadPosts(); });
+document.addEventListener("visibilitychange", async () => {
+  if (document.visibilityState !== "visible" || !user) return;
+  await loadPosts();
+  // Si la base estrenó responsables y avisos con la app abierta, al volver a ella se encienden sin tener que recargar
+  if (hayAvisos || conResp()) { await loadAvisos(); if (hayAvisos && !canalAvisos) suscribirAvisos(); }
+});
 
 /* ---------- Vistas ---------- */
 const VIEWS = ["parrilla","feed","resumen","ajustes"];
@@ -380,6 +397,7 @@ document.querySelectorAll(".tabs button").forEach(b => b.addEventListener("click
 window.addEventListener("hashchange", () => setView(location.hash.replace("#","")));
 
 function renderAll(fromRemote){
+  pintarCampana();   // los avisos nombran posts: si llegó o se fue un post, la cuenta cambia
   if (fromRemote && $("tbody").contains(document.activeElement)) { pendingRender = true; return; }
   pendingRender = false;
   if (view === "parrilla") renderTable();
@@ -397,10 +415,12 @@ function optionsHtml(name, value, withBlank){
   return (withBlank ? '<option value=""></option>' : "") + opts.map(v => `<option value="${esc(v)}"${v === value ? " selected" : ""}>${esc(v)}</option>`).join("");
 }
 function renderHead(){
-  const h1 = COLS.map(c => `<th class="${c.sticky ? "sticky" : ""}" style="min-width:${c.w}px" data-sort="${c.k}" title="Ordenar">${esc(c.label)}${sortKey === c.k ? (sortDir > 0 ? " ↑" : " ↓") : ""}</th>`).join("") + '<th style="min-width:44px"></th>';
-  const h2 = COLS.map(c => {
+  const cols = colsVisibles();
+  const h1 = cols.map(c => `<th class="${c.sticky ? "sticky" : ""}" style="min-width:${c.w}px" data-sort="${c.k}" title="Ordenar">${esc(c.label)}${sortKey === c.k ? (sortDir > 0 ? " ↑" : " ↓") : ""}</th>`).join("") + '<th style="min-width:44px"></th>';
+  const h2 = cols.map(c => {
     let inner = "";
-    if (c.type === "list") inner = `<select data-f="${c.k}" aria-label="Filtrar ${esc(c.label)}"><option value="">Todos</option>${lista(c.list).map(o => `<option value="${esc(o.valor)}"${filters[c.k] === o.valor ? " selected" : ""}>${esc(o.valor)}</option>`).join("")}<option value="__vacio"${filters[c.k] === "__vacio" ? " selected" : ""}>(vacío)</option></select>`;
+    if (c.type === "persona") inner = `<select data-f="responsable" aria-label="Filtrar responsable"><option value="">Todos</option>${personasFiltro(filters.responsable)}<option value="__vacio"${filters.responsable === "__vacio" ? " selected" : ""}>(sin asignar)</option></select>`;
+    else if (c.type === "list") inner = `<select data-f="${c.k}" aria-label="Filtrar ${esc(c.label)}"><option value="">Todos</option>${lista(c.list).map(o => `<option value="${esc(o.valor)}"${filters[c.k] === o.valor ? " selected" : ""}>${esc(o.valor)}</option>`).join("")}<option value="__vacio"${filters[c.k] === "__vacio" ? " selected" : ""}>(vacío)</option></select>`;
     else if (c.type === "long") inner = `<input data-f="${c.k}" type="search" placeholder="Buscar" value="${esc(filters[c.k] || "")}" aria-label="Buscar en ${esc(c.label)}">`;
     else if (c.type === "date") inner = `<select data-f="fecha" aria-label="Filtrar fecha"><option value="">Todas</option><option value="__futuro"${filters.fecha === "__futuro" ? " selected" : ""}>De hoy en adelante</option><option value="__pasado"${filters.fecha === "__pasado" ? " selected" : ""}>Ya pasaron</option><option value="__vacio"${filters.fecha === "__vacio" ? " selected" : ""}>Sin fecha</option></select>`;
     else if (c.type === "thumb") inner = `<select data-f="imagen_path" aria-label="Filtrar imagen"><option value="">Todas</option><option value="__con"${filters.imagen_path === "__con" ? " selected" : ""}>Con imagen</option><option value="__vacio"${filters.imagen_path === "__vacio" ? " selected" : ""}>Sin imagen</option></select>`;
@@ -412,10 +432,13 @@ function renderHead(){
 }
 function renderMobileFilters(){
   const defs = [["mes","Mes","mes"],["semana","Semana","semana"],["status","Status","status"],["tipo","Tipo","tipo"],["pilar","Pilar","pilar"],["cumplio","¿Cumplió?","cumplio"]];
-  $("mf-row").innerHTML = defs.map(([k, label, l]) => `<select data-mf="${k}" class="${filters[k] ? "on" : ""}" aria-label="Filtrar ${label}"><option value="">${label}: todos</option>${lista(l).map(o => `<option value="${esc(o.valor)}"${filters[k] === o.valor ? " selected" : ""}>${esc(o.valor)}</option>`).join("")}<option value="__vacio"${filters[k] === "__vacio" ? " selected" : ""}>${label}: vacío</option></select>`).join("");
+  const pills = defs.map(([k, label, l]) => `<select data-mf="${k}" class="${filters[k] ? "on" : ""}" aria-label="Filtrar ${label}"><option value="">${label}: todos</option>${lista(l).map(o => `<option value="${esc(o.valor)}"${filters[k] === o.valor ? " selected" : ""}>${esc(o.valor)}</option>`).join("")}<option value="__vacio"${filters[k] === "__vacio" ? " selected" : ""}>${label}: vacío</option></select>`);
+  if (conResp()) pills.splice(3, 0, `<select data-mf="responsable" class="${filters.responsable ? "on" : ""}" aria-label="Filtrar responsable"><option value="">Responsable: todos</option>${personasFiltro(filters.responsable)}<option value="__vacio"${filters.responsable === "__vacio" ? " selected" : ""}>Responsable: sin asignar</option></select>`);
+  $("mf-row").innerHTML = (conResp() ? '<button type="button" id="mf-mio" class="mf-mio hidden" aria-pressed="false">Lo mío</button>' : "") + pills.join("");
   if (document.activeElement !== $("mf-q")) $("mf-q").value = filters.__q || "";
 }
 $("mf-row").addEventListener("change", e => { const s = e.target.closest("[data-mf]"); if (!s) return; filters[s.dataset.mf] = s.value; s.classList.toggle("on", !!s.value); renderBody(); });
+$("mf-row").addEventListener("click", e => { if (e.target.closest("#mf-mio")) alternarLoMio(); });
 let qT; $("mf-q").addEventListener("input", () => { clearTimeout(qT); qT = setTimeout(() => { filters.__q = $("mf-q").value; renderBody(); }, 150); });
 function pass(p){
   const hoy = new Date().toISOString().slice(0,10);
@@ -438,6 +461,7 @@ function sortedRows(){
   rows.sort((a, b) => {
     let x = k === "publicacion" ? publicacionDe(a) : a[k] ?? "", y = k === "publicacion" ? publicacionDe(b) : b[k] ?? "";
     if (k === "comentarios") { x = ultimoComentario(a.id); y = ultimoComentario(b.id); }
+    if (k === "responsable") { x = x ? nombreDe(x).toLowerCase() : ""; y = y ? nombreDe(y).toLowerCase() : ""; }
     if (k === "mes") { x = MESES.indexOf(x); y = MESES.indexOf(y); }
     if (k === "dia") { x = DIAS.indexOf(x); y = DIAS.indexOf(y); }
     if (x === "" || x === -1) return 1; if (y === "" || y === -1) return -1;
@@ -457,6 +481,27 @@ function tomadoBolita(p, grande){
   return `<span class="bolita${grande ? " g" : ""}" style="background:${c};color:${textOn(c)}" title="${esc(t)}" aria-label="${esc(t)}">${esc(iniciales(n))}</span>`;
 }
 function pintarTomado(){ const p = current; $("e-tomado").innerHTML = p && tomadoBolita(p) ? `${tomadoBolita(p)}<span>Lo tomó ${esc(nombreDe(p.tomado_por))}</span>` : ""; }
+/* ---------- Responsable: a quién le toca cada post ----------
+   Se guarda el correo de alguien del equipo. Quien toma un post que nadie tenía queda de responsable (lo hace la base). */
+const equipoOrdenado = () => team.slice().sort((a, b) => nombreDe(a.email).localeCompare(nombreDe(b.email), "es"));
+// Opciones para asignar: «Sin asignar» + el equipo (y, si hiciera falta, la persona guardada aunque ya no esté en el equipo)
+function personasHtml(valor){
+  const v = String(valor || "").toLowerCase(), esta = team.some(m => m.email.toLowerCase() === v);
+  return `<option value="">Sin asignar</option>` + equipoOrdenado().map(m => { const e = m.email.toLowerCase(); return `<option value="${esc(e)}"${e === v ? " selected" : ""}>${esc(nombreDe(e))}</option>`; }).join("")
+    + (v && !esta ? `<option value="${esc(v)}" selected>${esc(nombreDe(v))} (ya no está en el equipo)</option>` : "");
+}
+// Opciones para filtrar por persona
+function personasFiltro(sel){
+  return equipoOrdenado().map(m => { const e = m.email.toLowerCase(); return `<option value="${esc(e)}"${sel === e ? " selected" : ""}>${esc(nombreDe(e))}${e === miCorreo() ? " (yo)" : ""}</option>`; }).join("");
+}
+// La bolita junto al status dice quién tomó el post; si esa misma persona es la responsable, ya se ve en su columna y no se repite
+function bolitaStatus(p){ return conResp() && p.responsable && String(p.tomado_por || "").toLowerCase() === p.responsable ? "" : tomadoBolita(p); }
+// En las tarjetas del celular: la persona responsable con su bolita y su nombre
+function personaChips(p){
+  if (!conResp()) return tomadoBolita(p);
+  const r = p.responsable;
+  return (r ? `<span class="rchip" title="Responsable: ${esc(nombreDe(r))}">${bolitaDe(r, true)}<span>${esc(nombreCorto(r))}</span></span>` : "") + bolitaStatus(p);
+}
 // Compatibilidad con la base actual: cuando no existe la columna, conservar la idea en el JSON seo ya disponible.
 const publicacionDe = p => typeof p?.seo?.publicacion === "string" ? p.seo.publicacion : String(p?.publicacion ?? "");
 const publicacionEnJson = p => typeof p?.seo?.publicacion === "string" || !Object.prototype.hasOwnProperty.call(p || {}, "publicacion");
@@ -467,8 +512,9 @@ function cellHtml(p, c){
     const col = colorDe(c.list, v);
     const style = col ? `background:${col};color:${textOn(col)}` : "";
     const sel = `<select data-k="${c.k}" class="${v && col ? "chip-sel" : ""}" style="${style}" aria-label="${esc(c.label)}">${optionsHtml(c.list, v, true)}</select>`;
-    return c.k === "status" ? `<div class="st-cell">${sel}${tomadoBolita(p)}</div>` : sel;
+    return c.k === "status" ? `<div class="st-cell">${sel}${bolitaStatus(p)}</div>` : sel;
   }
+  if (c.type === "persona") return `<div class="st-cell rp-cell">${v ? bolitaDe(v, true) : ""}<select data-k="responsable" class="rp-sel${v ? "" : " vacio"}" aria-label="Responsable" title="${v ? "Responsable: " + esc(nombreDe(v)) : "Sin asignar. Elige a quién le toca."}">${personasHtml(v)}</select></div>`;
   if (c.type === "thumb") { const u = thumbUrl(v); return v && u ? `<button class="icon-btn" data-img="${p.id}" title="Ver o cambiar imagen"><img class="thumb" src="${esc(u)}" alt="" loading="lazy" decoding="async"></button>` : `<button class="icon-btn" data-img="${p.id}" title="Subir imagen" aria-label="Subir imagen">＋</button>`; }
   if (c.k === "comentarios") return comentCelda(p);
   if (c.type === "long" && LINK_FIELDS.includes(c.k) && linksDe(v).length) {
@@ -572,13 +618,14 @@ function avisoDeshacer(texto, fn){
 }
 iniciarReorden();
 function renderBody(){
-  const rows = sortedRows();
+  const rows = sortedRows(), cols = colsVisibles();
   $("count").textContent = `${rows.length} de ${posts.length} posts`;
+  pintarLoMio();
   const emptyMsg = posts.length ? "Ningún post coincide con los filtros." : "Todavía no hay posts. Toca “+ Agregar post”.";
   if (isMobile()) {
     $("cards").innerHTML = rows.length ? rows.map(p => {
       const u = thumbUrl(p.imagen_path);
-      return `<li><div class="pcard${esPublicado(p.status) ? " publicado" : ""}" data-open="${p.id}" role="button" tabindex="0" aria-label="Abrir post del ${fmtCorto(p.fecha)}">
+      return `<li><div class="pcard${claseFila(p.status) ? " " + claseFila(p.status) : ""}" data-open="${p.id}" role="button" tabindex="0" aria-label="Abrir post del ${fmtCorto(p.fecha)}">
         <span class="pthumb${u ? " has" : ""}" style="${u ? `background-image:url('${esc(u)}')` : ""}">${u ? "" : "＋"}</span>
         <span class="pbody">
           <span class="pdate">${esc(p.dia ? p.dia + " · " : "")}${fmtCorto(p.fecha)}${p.semana ? " · " + esc(p.semana) : ""}</span>
@@ -586,13 +633,13 @@ function renderBody(){
           <span class="pcopy${p.copy ? "" : " empty"}">${esc(p.copy || "Sin copy")}</span>
           ${(linksDe(p.contenido).length || linksDe(p.inspo).length) ? `<span class="lnks">${chipsLinks(p.contenido)}${chipsLinks(p.inspo)}</span>` : ""}
           ${comentTarjeta(p)}
-          <span class="pchips">${chip("tipo", p.tipo)}${chip("pilar", p.pilar)}${chip("status", p.status)}${tomadoBolita(p)}${chip("cumplio", p.cumplio)}<button type="button" class="cbadge cb-btn${nComent(p.id) ? "" : " vacio"}" data-coment aria-label="${nComent(p.id) ? "Ver " + nComent(p.id) + " comentarios" : "Escribir un comentario"}">💬${nComent(p.id) ? " " + nComent(p.id) : ""}</button></span>
+          <span class="pchips">${chip("tipo", p.tipo)}${chip("pilar", p.pilar)}${chip("status", p.status)}${personaChips(p)}${chip("cumplio", p.cumplio)}<button type="button" class="cbadge cb-btn${nComent(p.id) ? "" : " vacio"}" data-coment aria-label="${nComent(p.id) ? "Ver " + nComent(p.id) + " comentarios" : "Escribir un comentario"}">💬${nComent(p.id) ? " " + nComent(p.id) : ""}</button></span>
         </span></div></li>`;
     }).join("") : `<li class="empty-state">${emptyMsg}</li>`;
     return;
   }
-  $("tbody").innerHTML = rows.length ? rows.map(p => `<tr data-id="${p.id}"${esPublicado(p.status) ? ` class="publicado"` : ""}>${COLS.map(c => `<td class="c-${c.k}${c.sticky ? " sticky" : ""}">${cellHtml(p, c)}</td>`).join("")}<td class="c-acc"><button class="icon-btn" data-edit="${p.id}" title="Abrir editor" aria-label="Abrir editor">✎</button><button class="icon-btn" data-del="${p.id}" title="Eliminar post" aria-label="Eliminar post">🗑</button></td></tr>`).join("")
-    : `<tr><td colspan="${COLS.length + 1}" class="td-vacio"><div class="vacio"><img src="icons/motivo-flor.svg" alt="" width="132" height="120"><p>${emptyMsg}</p></div></td></tr>`;
+  $("tbody").innerHTML = rows.length ? rows.map(p => `<tr data-id="${p.id}"${claseFila(p.status) ? ` class="${claseFila(p.status)}"` : ""}>${cols.map(c => `<td class="c-${c.k}${c.sticky ? " sticky" : ""}">${cellHtml(p, c)}</td>`).join("")}<td class="c-acc"><button class="icon-btn" data-edit="${p.id}" title="Abrir editor" aria-label="Abrir editor">✎</button><button class="icon-btn" data-del="${p.id}" title="Eliminar post" aria-label="Eliminar post">🗑</button></td></tr>`).join("")
+    : `<tr><td colspan="${cols.length + 1}" class="td-vacio"><div class="vacio"><img src="icons/motivo-flor.svg" alt="" width="132" height="120"><p>${emptyMsg}</p></div></td></tr>`;
 }
 $("cards").addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target.matches(".pcard")) { e.preventDefault(); e.target.click(); } });
 $("cards").addEventListener("click", e => { if (reordenando.bloquearClick) { reordenando.bloquearClick = false; return; } if (e.target.closest("a")) return; const b = e.target.closest("[data-open]"); if (!b) return; const p = posts.find(x => x.id === b.dataset.open); if (!p) return; if (e.target.closest("[data-coment]")) abrirComentarios(p); else openEditor(p); });
@@ -602,9 +649,11 @@ $("tbody").addEventListener("change", e => {
   const patch = { [k]: v };
   const p = posts.find(x => x.id === id);
   if (k === "fecha" && v && p) { if (!p.dia) patch.dia = diaDe(v); if (!p.mes) patch.mes = mesDe(v); }
-  if (el.tagName === "SELECT") { const c = COLS.find(x => x.k === k); const col = colorDe(c.list, v); el.className = v && col ? "chip-sel" : ""; el.style.cssText = col ? `background:${col};color:${textOn(col)}` : ""; }
-  if (k === "status") tr.classList.toggle("publicado", esPublicado(v));   // el verde se ve al instante, sin esperar a que termine de guardar
-  savePatch(id, patch, k === "fecha" && (patch.dia || patch.mes));
+  const c = COLS.find(x => x.k === k);
+  if (el.tagName === "SELECT" && c && c.type === "list") { const col = colorDe(c.list, v); el.className = v && col ? "chip-sel" : ""; el.style.cssText = col ? `background:${col};color:${textOn(col)}` : ""; }
+  if (k === "status") { tr.classList.toggle("publicado", esPublicado(v)); tr.classList.toggle("terminado", esTerminado(v)); }   // el color se ve al instante, sin esperar a que termine de guardar
+  if (k === "responsable" && p) { p.responsable = v; el.closest("td").innerHTML = cellHtml(p, c); }   // la bolita y el nombre cambian al instante
+  savePatch(id, patch, k === "responsable" || (k === "fecha" && (patch.dia || patch.mes)));
 });
 $("tbody").addEventListener("click", e => {
   const long = e.target.closest("[data-long]"), del = e.target.closest("[data-del]"), img = e.target.closest("[data-img]"), ed = e.target.closest("[data-edit]"), com = e.target.closest("[data-coment]");
@@ -618,8 +667,10 @@ $("tbody").addEventListener("click", e => {
 async function savePatch(id, patch, rerender){
   const p = posts.find(x => x.id === id); if (p) Object.assign(p, patch);
   saved("Guardando…");
-  const { data, error } = await sb.from("posts").update(patch).eq("id", id).select("tomado_por,tomado_at,updated_at,updated_by");
-  if (error) saved(errMsg(error), true); else { saved("Guardado"); const r = Array.isArray(data) ? data[0] : data; if (p && r) Object.assign(p, r); }
+  // Al cambiar el status la base puede dejar de responsable a quien tomó el post: por eso se pide de vuelta también ese dato
+  const { data, error } = await sb.from("posts").update(patch).eq("id", id).select("tomado_por,tomado_at,updated_at,updated_by" + (conResp() ? ",responsable" : ""));
+  if (error) { saved(errMsg(error), true); if ("responsable" in patch) loadPosts(); }   // si no se pudo asignar, se vuelve a lo que de verdad está guardado
+  else { saved("Guardado"); const r = Array.isArray(data) ? data[0] : data; if (p && r) Object.assign(p, r); }
   if (rerender || "status" in patch) renderBody();
 }
 async function guardarPublicacion(id, valor){
@@ -1715,14 +1766,16 @@ async function nuevoDesdeFeed(tipo){
 
 /* ---------- Editor de post ---------- */
 const E_FIELDS = ["fecha","dia","semana","mes","tipo","pilar","status","cumplio","publicacion","copy","caption","inspo","contenido"];   // los comentarios van aparte, firmados
-let editorDirty = false;
+let editorDirty = false, respInicial = "";
 function emsg(t, warn){ const m = $("e-msg"); m.textContent = t || ""; m.classList.toggle("warn", !!warn); }
 function setPreview(src){ $("e-preview").innerHTML = src ? `<img src="${esc(src)}" alt="Imagen del post">` : "Subir imagen o portada<br><span class='note'>Vertical 4:5 se ve mejor</span>"; }
-function openEditor(p){
+function openEditor(p, yaAbierto){   // yaAbierto: el editor está en pantalla con otro post y solo se cambia su contenido
   current = p; pendingFile = null; editorDirty = false; if (pendingUrl) { URL.revokeObjectURL(pendingUrl); pendingUrl = null; }
   $("e-title").textContent = p.fecha ? `Post del ${fmtCorto(p.fecha)}` : "Post nuevo";
   ["dia","semana","mes","tipo","pilar","status","cumplio"].forEach(k => { $("e-"+k).innerHTML = optionsHtml(k === "dia" ? "dia" : k === "mes" ? "mes" : k, p[k], true); $("e-"+k).value = p[k] || ""; });
   ["fecha","copy","caption","inspo","contenido"].forEach(k => { $("e-"+k).value = p[k] || ""; });
+  respInicial = p.responsable || "";
+  if ($("e-responsable")) { $("e-resp-l").classList.toggle("hidden", !conResp()); $("e-responsable").innerHTML = personasHtml(respInicial); $("e-responsable").value = respInicial; }
   $("e-publicacion").value = publicacionDe(p);
   $("e-publicacion").disabled = false;
   $("e-publicacion").placeholder = "Resume la idea de la publicación en una o dos frases";
@@ -1734,7 +1787,7 @@ function openEditor(p){
   if (isMobile()) document.body.style.overflow = "hidden";
   $("editor").querySelector(".ed-body").scrollTop = 0;
   if (view === "feed") renderFeed();
-  history.pushState({ editor: true }, "", location.hash);
+  if (!yaAbierto) history.pushState({ editor: true }, "", location.hash);
 }
 function closeEditor(fromPop){
   if ($("editor").classList.contains("hidden")) return;
@@ -1783,6 +1836,8 @@ $("e-save").addEventListener("click", async () => {
   try {
     const patch = {};
     E_FIELDS.forEach(k => { if (k === "publicacion") return; const v = $("e-"+k).value; patch[k] = (k === "copy" ? v.trim() : v) || null; });
+    // El responsable solo se manda si se cambió aquí: así un editor abierto desde hace rato no pisa una asignación más reciente
+    if (conResp() && $("e-responsable") && $("e-responsable").value !== respInicial) patch.responsable = $("e-responsable").value || null;
     const fotosAntes = blImgs(current.cuerpo);
     if (patch.tipo === "Blog") { if (blSubiendo) throw new Error("Espera a que terminen de subir las imágenes del artículo."); patch.cuerpo = blLeer(blDoc); patch.caption = blTexto(patch.cuerpo) || null; }
     const {data:ultimo,error:errUltimo}=await sb.from("posts").select("*").eq("id",current.id).single();
@@ -1801,9 +1856,10 @@ $("e-save").addEventListener("click", async () => {
     emsg("Guardando…");
     let guardar=sb.from("posts").update(patch).eq("id", current.id);
     if("seo" in patch) guardar=ultimo.seo==null?guardar.is("seo",null):guardar.eq("seo",JSON.stringify(ultimo.seo));
-    const { data: fila, error } = await guardar.select("tomado_por,tomado_at").single();
+    const { data: fila, error } = await guardar.select("tomado_por,tomado_at" + (conResp() ? ",responsable" : "")).single();
     if (error) throw error;
     const fr = Array.isArray(fila) ? fila[0] : fila; if (fr) Object.assign(patch, fr);
+    if (conResp() && $("e-responsable")) { respInicial = (fr && fr.responsable) || ""; $("e-responsable").innerHTML = personasHtml(respInicial); $("e-responsable").value = respInicial; }
     if (patch.imagen_path) { await signedUrls(allImagePaths([{ imagen_path: patch.imagen_path }])); if (old) sb.storage.from(CFG.bucket).remove([old, thumbOf(old)]); }
     Object.assign(current, patch); const i = posts.findIndex(p => p.id === current.id); if (i >= 0) posts[i] = current;
     if (patch.cuerpo) { const quedan = blImgs(patch.cuerpo), sobran = fotosAntes.filter(x => !quedan.includes(x)); if (sobran.length) sb.storage.from(CFG.bucket).remove(sobran.flatMap(x => [x, thumbOf(x)])); }   // fotos que se quitaron del artículo
@@ -2045,6 +2101,12 @@ function histTexto(h){
   const v = t => `<span class="h-v">${esc(t)}</span>`;
   if (h.campo === "creado") return "creó el post";
   if (h.campo === "imagen_path") return !h.antes ? "subió la portada" : !h.despues ? "quitó la portada" : "cambió la portada";
+  if (h.campo === "responsable") {
+    const igual = (a, b) => String(a || "").toLowerCase() === String(b || "").toLowerCase();
+    if (!h.despues) return `dejó el post sin asignar${h.antes ? ` (lo tenía ${esc(nombreDe(h.antes))})` : ""}`;
+    if (igual(h.autor, h.despues)) return h.antes ? `tomó el post que tenía ${esc(nombreDe(h.antes))}` : "quedó como responsable";
+    return h.antes ? `pasó el post de ${esc(nombreDe(h.antes))} a ${v(nombreDe(h.despues))}` : `asignó el post a ${v(nombreDe(h.despues))}`;
+  }
   if (h.campo === "imagenes") { const a = +h.antes, d = +h.despues; return d > a ? `agregó ${d - a === 1 ? "una imagen" : (d - a) + " imágenes"} al carrusel` : d < a ? `quitó ${a - d === 1 ? "una imagen" : (a - d) + " imágenes"} del carrusel` : "reordenó el carrusel"; }
   const L = H_LABEL[h.campo] || h.campo;
   if (H_LARGOS.includes(h.campo)) {
@@ -2179,6 +2241,125 @@ $("cd-form").addEventListener("submit", async e => {
 });
 $("cd-text").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !isMobile()) { e.preventDefault(); $("cd-form").requestSubmit(); } });
 $("cd-list").addEventListener("click", e => clicBorrarComentario(e, cdAviso));
+
+/* ---------- «Lo mío»: ver solo los posts que me tocan ---------- */
+function pintarLoMio(){
+  const yo = miCorreo(), on = conResp() && team.some(m => m.email.toLowerCase() === yo);
+  const n = on ? posts.filter(p => p.responsable === yo && !esPublicado(p.status)).length : 0, activo = on && filters.responsable === yo;
+  const ayuda = (n ? `Te ${n === 1 ? "toca 1 post que todavía no se publica" : "tocan " + n + " posts que todavía no se publican"}. ` : "No tienes posts pendientes. ") + (activo ? "Toca para ver todos otra vez." : "Toca para ver solo los tuyos.");
+  [$("btn-mio"), $("mf-mio")].forEach(b => {   // el botón de la barra (escritorio) y la pastilla de filtros (celular)
+    if (!b) return;
+    b.classList.toggle("hidden", !on); if (!on) return;
+    b.classList.toggle("on", activo); b.setAttribute("aria-pressed", String(activo));
+    b.innerHTML = `Lo mío${n ? ` <span class="mio-n">${n}</span>` : ""}`; b.title = ayuda;
+  });
+}
+function alternarLoMio(){ const yo = miCorreo(); filters.responsable = filters.responsable === yo ? "" : yo; renderTable(); }
+if ($("btn-mio")) $("btn-mio").addEventListener("click", alternarLoMio);
+
+/* ---------- Avisos (campanita) ----------
+   Los escribe la base de datos cuando otra persona te asigna un post, cambia el status de uno tuyo, se lo pasa a
+   alguien más o comenta donde tú participas. Cada quien recibe solo los suyos; aquí se leen y se marcan como leídos. */
+const postDe = id => posts.find(p => p.id === id);
+const avisosVisibles = () => avisos.filter(a => postDe(a.post_id));   // un aviso de un post que ya no existe no se muestra
+async function loadAvisos(){
+  let r; try { r = await sb.from("avisos").select("*").order("created_at", { ascending: false }).limit(80); } catch (e) { r = { error: e || {} }; }   // pase lo que pase, no detiene el arranque de la app
+  const { data, error } = r;
+  if (error) {   // sin conexión se conserva lo que había; cualquier otro error significa que la base todavía no tiene avisos
+    if (!(!navigator.onLine || /Failed to fetch|NetworkError|network|Load failed/i.test(error.message || ""))) { hayAvisos = false; avisos = []; pintarCampana(); }
+    return;
+  }
+  hayAvisos = true; avisos = (data || []).map(a => leidosAqui.has(a.id) ? Object.assign(a, { leido: true }) : a); pintarCampana();
+}
+const leidosAqui = new Set();   // lo que acabo de marcar como leído aquí: una respuesta que venía en camino no lo regresa a «sin leer»
+function suscribirAvisos(){
+  if (canalAvisos) { sb.removeChannel(canalAvisos); canalAvisos = null; }
+  if (!hayAvisos) return;
+  canalAvisos = sb.channel("avisos")
+    .on("postgres_changes", { event: "INSERT", schema: "public", table: "avisos" }, payload => {
+      const a = payload.new; if (!a || String(a.para || "").toLowerCase() !== miCorreo() || avisos.find(x => x.id === a.id)) return;
+      avisos.unshift(a); pintarCampana(); avisoNuevo(a, true);
+    })
+    .on("postgres_changes", { event: "UPDATE", schema: "public", table: "avisos" }, payload => {   // lo marqué como leído en otro dispositivo
+      const a = payload.new, i = a ? avisos.findIndex(x => x.id === a.id) : -1;
+      if (i >= 0) { avisos[i] = Object.assign({}, avisos[i], a); pintarCampana(); }
+    })
+    .subscribe();
+}
+function tituloPost(p){
+  const t = String(p.copy || publicacionDe(p) || "").replace(/\s+/g, " ").trim();
+  return t ? "«" + (t.length > 48 ? t.slice(0, 48).trimEnd() + "…" : t) + "»" : (p.fecha ? "el post del " + fmtCorto(p.fecha) : "un post sin fecha");
+}
+function avisoTexto(a, p){
+  const de = `<b>${a.de ? esc(nombreCorto(a.de)) : "Alguien"}</b>`, t = `<b>${esc(tituloPost(p))}</b>`;
+  if (a.tipo === "asignado") return `${de} te asignó ${t}`;
+  if (a.tipo === "reasignado") return a.dato ? `${de} pasó ${t} a <b>${esc(nombreCorto(a.dato))}</b>` : `${de} dejó ${t} sin asignar`;
+  if (a.tipo === "status") return `${de} cambió ${t} a <b>${esc(a.dato || "otro status")}</b>`;
+  if (a.tipo === "comentario") return `${de} comentó en ${t}`;
+  return `Hay una novedad en ${t}`;
+}
+function pintarCampana(){
+  const b = $("btn-avisos"), on = hayAvisos && !!user;
+  if (!b) return;   // página de una versión anterior todavía en caché: sin campanita, nada que pintar
+  b.classList.toggle("hidden", !on);
+  const n = on ? avisosVisibles().filter(a => !a.leido).length : 0, badge = $("avisos-n");
+  badge.textContent = n > 99 ? "99+" : String(n); badge.classList.toggle("hidden", !n);
+  b.setAttribute("aria-label", n ? `Avisos: ${n} sin leer` : "Avisos"); b.title = n ? `${n} ${n === 1 ? "aviso" : "avisos"} sin leer` : "Avisos";
+  document.title = (n ? `(${n}) ` : "") + TITULO_APP;
+  try { if (n && navigator.setAppBadge) navigator.setAppBadge(n).catch(() => {}); else if (!n && navigator.clearAppBadge) navigator.clearAppBadge().catch(() => {}); } catch (_) {}
+  if ($("avdlg").open) pintarAvisos();
+}
+const avMsg = (t, warn) => { const m = $("av-msg"); m.textContent = t || ""; m.classList.toggle("warn", !!warn); };
+function pintarAvisos(){
+  const l = avisosVisibles();
+  $("av-leer").classList.toggle("hidden", !avisos.some(a => !a.leido));
+  $("av-list").innerHTML = l.length ? l.map(a => {
+    const p = postDe(a.post_id), d = String(a.dato || "").replace(/\s+/g, " ").trim();
+    const extra = a.tipo === "comentario" && d ? `<span class="av-extra">“${esc(d)}${d.length >= 200 ? "…" : ""}”</span>` : a.tipo === "reasignado" ? '<span class="av-extra">Ya no te toca.</span>' : "";
+    return `<li><button type="button" class="av-item${a.leido ? "" : " nuevo"}" data-av="${esc(a.id)}">${a.de ? bolitaDe(a.de) : '<span class="bolita" aria-hidden="true">·</span>'}<span class="av-cuerpo"><span class="av-txt">${avisoTexto(a, p)}</span>${extra}<span class="av-meta">${esc(cuando(a.created_at))}${p.fecha ? " · post del " + fmtCorto(p.fecha) : ""}</span></span>${a.leido ? "" : '<span class="av-punto" role="img" aria-label="Sin leer"></span>'}</button></li>`;
+  }).join("") : '<li class="av-vacio">No tienes avisos. Aquí aparecerán cuando alguien te asigne un post, cambie el status de uno tuyo o comente donde participas.</li>';
+}
+// Marca como leído un aviso (o todos, sin argumento). Primero en pantalla; si la base no lo guarda, se regresa.
+async function marcarLeidos(id){
+  const pend = avisos.filter(a => !a.leido && (id == null || a.id === id)); if (!pend.length) return;
+  pend.forEach(a => { a.leido = true; leidosAqui.add(a.id); }); pintarCampana();
+  const q = sb.from("avisos").update({ leido: true });
+  const { error } = await (id == null ? q.eq("leido", false) : q.eq("id", id));
+  if (error) { pend.forEach(a => { a.leido = false; leidosAqui.delete(a.id); }); pintarCampana(); avMsg(errMsg(error), true); }
+}
+function abrirAviso(a){
+  const p = postDe(a.post_id); if (!p) return false;
+  const abierto = !$("editor").classList.contains("hidden");
+  if (abierto && editorDirty && current && current.id !== p.id && a.tipo !== "comentario") {   // no se cambia de post si hay cambios sin guardar: el aviso se queda sin leer en la campanita
+    const t = "Tienes cambios sin guardar en este post. Guárdalo o ciérralo y abre el aviso desde la campanita.";
+    if ($("avdlg") && $("avdlg").open) avMsg(t, true); else emsg(t, true);
+    return false;
+  }
+  marcarLeidos(a.id);
+  if ($("avdlg") && $("avdlg").open) $("avdlg").close();
+  if (a.tipo === "comentario") abrirComentarios(p);
+  else if (!abierto) openEditor(p);
+  else if (current && current.id !== p.id) openEditor(p, true);
+  return true;
+}
+// Aviso que acaba de llegar con la app abierta: un mensaje breve abajo, con botón para verlo
+function avisoNuevo(a, reintenta){
+  const p = postDe(a.post_id);
+  if (!p) { if (reintenta) setTimeout(() => { pintarCampana(); avisoNuevo(a, false); }, 1500); return; }   // el post nuevo puede llegar un instante después que su aviso
+  let t = $("toast-av"); if (!t) { t = document.createElement("div"); t.id = "toast-av"; t.className = "toast toast-av"; t.setAttribute("role", "status"); document.body.appendChild(t); }
+  t.innerHTML = `<span>${avisoTexto(a, p)}</span><button type="button" class="btn small">Ver</button>`;
+  t.classList.add("on"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("on"), 7000);
+  t.querySelector("button").onclick = () => { t.classList.remove("on"); abrirAviso(a); };
+}
+// Si por caché el navegador juntara este código con la página de la versión anterior (sin campanita), no se rompe nada
+if ($("btn-avisos") && $("avdlg")) {
+  $("btn-avisos").addEventListener("click", () => { const d = $("avdlg"); avMsg(""); pintarAvisos(); if (!d.open) d.showModal(); $("btn-avisos").setAttribute("aria-expanded", "true"); loadAvisos(); });
+  $("avdlg").addEventListener("close", () => $("btn-avisos").setAttribute("aria-expanded", "false"));
+  $("avdlg").addEventListener("click", e => { if (e.target === $("avdlg")) $("avdlg").close(); });   // clic fuera de la ventana
+  $("av-close").addEventListener("click", () => $("avdlg").close());
+  $("av-leer").addEventListener("click", () => marcarLeidos());
+  $("av-list").addEventListener("click", e => { const b = e.target.closest("[data-av]"); if (!b) return; const a = avisos.find(x => String(x.id) === b.dataset.av); if (a) abrirAviso(a); });
+}
 
 /* ---------- Resumen ---------- */
 function crossTable(el, rowsKey, rowVals, colKey, colVals, rowsFilter){
@@ -2340,7 +2521,8 @@ $("opt-form").addEventListener("submit", async e => {
 });
 let team = [], esAdmin = false;
 async function loadTeam(){ const { data } = await sb.from("miembros").select("*").order("created_at"); team = data || [];
-  if (user) { const n = nombreDe(user.email); $("who-email").textContent = n; $("who-email").title = user.email; } const yo = team.find(m => m.email.toLowerCase() === ((user && user.email) || "").toLowerCase()); esAdmin = !!(yo && yo.admin); $("uso-card").classList.toggle("hidden", !esAdmin); if (view === "ajustes") { renderTeam(); if (esAdmin) loadUso(); } }
+  if (user) { const n = nombreDe(user.email); $("who-email").textContent = n; $("who-email").title = user.email; } const yo = team.find(m => m.email.toLowerCase() === ((user && user.email) || "").toLowerCase()); esAdmin = !!(yo && yo.admin); $("uso-card").classList.toggle("hidden", !esAdmin); if (view === "ajustes") { renderTeam(); if (esAdmin) loadUso(); } else if (view === "parrilla" && conResp()) renderAll(true);   // los nombres del equipo llenan la columna Responsable
+  pintarCampana(); }
 function renderTeam(){
   const yo = ((user && user.email) || "").toLowerCase(), adm = team.find(m => m.admin);
   $("team-list").innerHTML = team.length ? team.map(m => {

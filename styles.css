@@ -1171,3 +1171,52 @@ figure.b-img figcaption{grid-column:1/-1;margin-top:8px;font-size:12px;line-heig
 .grid-table tr.publicado td.c-fecha{box-shadow:inset 4px 0 0 #3c7a4a}
 .grid-table tr.publicado .txt.empty,.grid-table tr.publicado .mover:not(:hover),.grid-table tr.publicado .icon-btn:not(:hover){color:var(--chocolate)}   /* lo que era gris claro se oscurece para leerse igual de bien sobre el verde */
 .pcard.publicado{background:#DFF0E1;border-color:#A9CFB0;box-shadow:inset 4px 0 0 #3c7a4a}
+
+/* Post terminado (listo, falta publicarlo): toda la fila o toda la tarjeta en azul */
+.grid-table tr.terminado td{background:#DCE9F6}
+.grid-table tr.terminado:hover td{background:#CDDFF1}
+.grid-table tr.terminado td.c-fecha{box-shadow:inset 4px 0 0 #2F5F8A}
+.grid-table tr.terminado .txt.empty,.grid-table tr.terminado .mover:not(:hover),.grid-table tr.terminado .icon-btn:not(:hover){color:var(--chocolate)}
+.pcard.terminado{background:#DCE9F6;border-color:#A9C3DE;box-shadow:inset 4px 0 0 #2F5F8A}
+
+/* Responsable de cada post, «Lo mío» y avisos (campanita) */
+.rp-cell{padding-left:6px}
+.rp-cell .bolita{box-shadow:0 0 0 1px var(--linea)}
+.grid-table td .rp-sel{padding-left:2px;font-weight:600;text-overflow:ellipsis}
+.grid-table td .rp-sel.vacio{color:var(--taupe);font-weight:400;padding-left:8px}
+.grid-table tr.publicado .rp-sel.vacio,.grid-table tr.terminado .rp-sel.vacio{color:var(--chocolate)}
+.rchip{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:700;color:var(--chocolate);background:var(--marfil);border:1px solid var(--linea);border-radius:999px;padding:1px 8px 1px 1px;white-space:nowrap}
+.rchip .bolita{border-width:1.5px}
+.btn.ghost.on{background:var(--terracota);color:var(--arena)}
+.mio-n{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 5px;margin-left:3px;border-radius:999px;background:var(--terracota);color:var(--arena);font-size:11px;line-height:1;vertical-align:1px}
+.btn.on .mio-n,.mf-mio.on .mio-n{background:var(--arena);color:var(--terracota)}
+.mf-mio{flex:none;border:1px solid var(--rosa);background:var(--marfil);color:var(--gris);border-radius:999px;padding:6px 12px;font-size:16px;white-space:nowrap}
+.mf-mio.on{background:var(--terracota);color:var(--arena);border-color:var(--terracota)}
+.campana{position:relative;flex:none;display:inline-grid;place-items:center;width:34px;height:34px;border-radius:50%;border:0;background:transparent;color:var(--arena);padding:0}
+.campana:hover{background:rgba(250,244,238,.16)}
+.campana:focus-visible{outline:2px solid var(--arena);outline-offset:1px}
+.campana svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.campana-n{position:absolute;top:-1px;right:-3px;min-width:17px;height:17px;padding:0 4px;border-radius:999px;background:var(--arena);color:var(--terracota);font-size:11px;font-weight:700;line-height:17px;text-align:center;box-shadow:0 0 0 2px var(--terracota)}
+.avdlg{max-width:440px;margin:60px 14px auto auto}   /* arriba a la derecha, debajo de la campanita */
+.avdlg::backdrop{background:rgba(48,48,48,.2)}
+.avdlg .cd-head{align-items:center}
+.av-acc{display:flex;align-items:center;gap:8px}
+.av-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;max-height:min(64vh,540px);overflow:auto;overscroll-behavior:contain}
+.av-list:focus{outline:none}
+.av-item{display:flex;gap:10px;align-items:flex-start;width:100%;text-align:left;background:#fff;border:1px solid var(--linea);border-radius:10px;padding:9px 10px;color:var(--gris);font-size:14px;line-height:1.35}
+.av-item:hover{border-color:var(--rosa)}
+.av-item.nuevo{background:#FBF1EC;border-color:#EBD3C8}
+.av-cuerpo{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.av-txt{overflow-wrap:anywhere}
+.av-extra{color:var(--chocolate);font-size:13px;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.av-meta{font-size:12px;color:var(--chocolate)}
+.av-punto{flex:none;width:9px;height:9px;border-radius:50%;background:var(--terracota);margin-top:6px}
+.av-vacio{font-size:13px;color:var(--chocolate);padding:6px 2px}
+.avdlg .status-line:empty{display:none}
+.toast-av{bottom:calc(142px + env(safe-area-inset-bottom))}
+.toast-av b{font-weight:700}
+@media (min-width:761px){.toast-av{bottom:84px}}
+@media (max-width:760px){
+  .avdlg{width:calc(100% - 16px);margin:calc(54px + env(safe-area-inset-top)) auto auto;max-height:calc(100dvh - 76px)}
+  .av-list{max-height:calc(100dvh - 200px)}
+}
