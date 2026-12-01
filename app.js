@@ -91,7 +91,8 @@ const COLS = [
   {k:"inspo", label:"Inspo / Referencia", type:"long", w:220},
   {k:"comentarios", label:"Comentarios", type:"long", w:220},
   {k:"contenido", label:"Contenido", type:"long", w:200},
-  {k:"cumplio", label:"¿Cumplió?", type:"list", list:"cumplio", w:96}
+  {k:"cumplio", label:"¿Cumplió?", type:"list", list:"cumplio", w:96},
+  {k:"material_final", label:"Material final", type:"long", w:220}   // los links del material ya terminado
 ];
 const isMobile = () => window.matchMedia("(max-width:760px)").matches;
 
@@ -153,6 +154,7 @@ function errMsg(e){
   if (/rate limit|rate exceeded|too many/i.test(m)) return "Se enviaron demasiados correos en poco tiempo. Espera un rato e intenta de nuevo, o pide al administrador que revise la configuración de correo.";
   if (/Database error saving new user|correo_no_autorizado/i.test(m)) return "Ese correo no está en la lista del equipo. Pide que lo agreguen en Ajustes → Equipo.";
   if (/responsable_no_es_del_equipo/i.test(m)) return "Esa persona ya no está en el equipo. Elige a alguien más como responsable.";
+  if ((e && e.code === "PGRST116") || /JSON object requested|Cannot coerce the result to a single JSON object/i.test(m)) return "Este post cambió o fue eliminado mientras guardabas. Intenta otra vez.";
   return m || "Algo falló. Intenta de nuevo.";
 }
 const fmtCorto = f => { if(!f) return "Sin fecha"; const [y,m,d]=f.split("-"); return `${+d} ${MESES[+m-1].slice(0,3).toLowerCase()}`; };
@@ -162,7 +164,7 @@ function mesDe(f){ return f ? MESES[+f.split("-")[1]-1] : null; }
 
 /* ---------- Enlaces ---------- */
 const URL_RE = /\bhttps?:\/\/[^\s<>"']+/gi;
-const LINK_FIELDS = ["inspo", "contenido"];
+const LINK_FIELDS = ["inspo", "contenido", "material_final"];
 function etiquetaLink(u){
   try {
     const x = new URL(u), h = x.hostname.replace(/^www\./, "");
@@ -444,8 +446,8 @@ function pass(p){
   const hoy = new Date().toISOString().slice(0,10);
   for (const [k, v] of Object.entries(filters)) {
     if (!v) continue;
-    if (k === "__q") { const q = v.toLowerCase(); if (!["publicacion","copy","caption","inspo","contenido","pilar","tipo"].some(f => String(f === "publicacion" ? publicacionDe(p) : p[f] || "").toLowerCase().includes(q)) && !textoComentarios(p.id).toLowerCase().includes(q)) return false; continue; }
-    const val = k === "comentarios" ? textoComentarios(p.id) : k === "publicacion" ? publicacionDe(p) : p[k];
+    if (k === "__q") { const q = v.toLowerCase(); if (!["publicacion","copy","caption","inspo","contenido","material_final","pilar","tipo"].some(f => String(campoDe(p, f) || "").toLowerCase().includes(q)) && !textoComentarios(p.id).toLowerCase().includes(q)) return false; continue; }
+    const val = k === "comentarios" ? textoComentarios(p.id) : campoDe(p, k);
     if (v === "__vacio") { if (val) return false; continue; }
     if (k === "fecha") { if (v === "__futuro" && !(val && val >= hoy)) return false; if (v === "__pasado" && !(val && val < hoy)) return false; continue; }
     if (k === "imagen_path") { if (v === "__con" && !val) return false; continue; }
@@ -459,7 +461,7 @@ function sortedRows(){
   const rows = posts.filter(pass);
   const k = sortKey;
   rows.sort((a, b) => {
-    let x = k === "publicacion" ? publicacionDe(a) : a[k] ?? "", y = k === "publicacion" ? publicacionDe(b) : b[k] ?? "";
+    let x = campoDe(a, k) ?? "", y = campoDe(b, k) ?? "";
     if (k === "comentarios") { x = ultimoComentario(a.id); y = ultimoComentario(b.id); }
     if (k === "responsable") { x = x ? nombreDe(x).toLowerCase() : ""; y = y ? nombreDe(y).toLowerCase() : ""; }
     if (k === "mes") { x = MESES.indexOf(x); y = MESES.indexOf(y); }
@@ -505,8 +507,17 @@ function personaChips(p){
 // Compatibilidad con la base actual: cuando no existe la columna, conservar la idea en el JSON seo ya disponible.
 const publicacionDe = p => typeof p?.seo?.publicacion === "string" ? p.seo.publicacion : String(p?.publicacion ?? "");
 const publicacionEnJson = p => typeof p?.seo?.publicacion === "string" || !Object.prototype.hasOwnProperty.call(p || {}, "publicacion");
+// Material final: los links del material ya terminado. Vive en el mismo JSON de extras del post («seo»), junto a la idea de la publicación.
+const materialDe = p => typeof p?.seo?.material_final === "string" ? p.seo.material_final : "";
+// Valor de un campo del post, venga de su columna o del JSON de extras
+const campoDe = (p, k) => k === "publicacion" ? publicacionDe(p) : k === "material_final" ? materialDe(p) : p[k];
+// Material final para las tarjetas del celular y el panel de publicar: los enlaces como botones; si solo hay texto, el texto
+function materialHtml(p){
+  const v = materialDe(p).replace(/\s+/g, " ").trim();
+  return !v ? "" : linksDe(v).length ? chipsLinks(v) : `<span class="lnote">${esc(v)}</span>`;
+}
 function cellHtml(p, c){
-  const v = c.k === "publicacion" ? publicacionDe(p) : p[c.k];
+  const v = campoDe(p, c.k);
   if (c.type === "date") return `<div class="f-cell"><span class="mover" data-mover title="Mantén presionado y arrastra para cambiar el orden" aria-hidden="true">⠿</span><input type="date" data-k="fecha" value="${esc(v || "")}" aria-label="Fecha"></div>`;
   if (c.type === "list") {
     const col = colorDe(c.list, v);
@@ -632,6 +643,7 @@ function renderBody(){
           ${publicacionDe(p) ? `<span class="pdate">Publicación: ${esc(publicacionDe(p))}</span>` : ""}
           <span class="pcopy${p.copy ? "" : " empty"}">${esc(p.copy || "Sin copy")}</span>
           ${(linksDe(p.contenido).length || linksDe(p.inspo).length) ? `<span class="lnks">${chipsLinks(p.contenido)}${chipsLinks(p.inspo)}</span>` : ""}
+          ${materialDe(p).trim() ? `<span class="pmat"><span class="pmat-l">Material final</span>${materialHtml(p)}</span>` : ""}
           ${comentTarjeta(p)}
           <span class="pchips">${chip("tipo", p.tipo)}${chip("pilar", p.pilar)}${chip("status", p.status)}${personaChips(p)}${chip("cumplio", p.cumplio)}<button type="button" class="cbadge cb-btn${nComent(p.id) ? "" : " vacio"}" data-coment aria-label="${nComent(p.id) ? "Ver " + nComent(p.id) + " comentarios" : "Escribir un comentario"}">💬${nComent(p.id) ? " " + nComent(p.id) : ""}</button></span>
         </span></div></li>`;
@@ -673,6 +685,36 @@ async function savePatch(id, patch, rerender){
   else { saved("Guardado"); const r = Array.isArray(data) ? data[0] : data; if (p && r) Object.assign(p, r); }
   if (rerender || "status" in patch) renderBody();
 }
+// Candado para escribir el JSON de extras («seo») sin pisar lo que otra persona acaba de guardar: el cambio solo entra si ese JSON
+// sigue igual que cuando se leyó. Cuando los extras ya traen links (el material final) o son largos, no se mandan en la dirección
+// de la petición (quedaría larguísima y con los links a la vista): se compara la marca de última edición del post, que cambia con
+// cada guardado.
+function candadoSeo(q, fila){
+  if (fila.seo == null) return q.is("seo", null);
+  const t = JSON.stringify(fila.seo);
+  return fila.updated_at && (/https?:\/\//i.test(t) || encodeURIComponent(t).length > 4000) ? q.eq("updated_at", fila.updated_at) : q.eq("seo", t);
+}
+// Guarda el «Material final» dentro del JSON de extras, conservando lo demás que haya ahí (idea de la publicación, datos SEO del blog)
+async function guardarMaterial(id, valor){
+  const v = String(valor || "").trim();
+  saved("Guardando…");
+  try {
+    let fila = null;
+    for (let intento = 0; intento < 3 && !fila; intento++) {
+      const { data: f, error: e } = await sb.from("posts").select("*").eq("id", id).maybeSingle();
+      if (e) throw e;
+      if (!f) throw new Error("Este post ya no existe: alguien lo eliminó.");
+      const seo = { ...(f.seo || {}) };
+      if (v) seo.material_final = v; else delete seo.material_final;
+      const { data, error } = await candadoSeo(sb.from("posts").update({ seo }).eq("id", id), f).select("*");
+      if (error) throw error;
+      fila = Array.isArray(data) ? data[0] : data;   // sin fila: alguien cambió el post en ese instante; se vuelve a leer y se intenta otra vez
+    }
+    if (!fila) throw new Error("Alguien más estaba cambiando este post. Intenta otra vez.");
+    const p = posts.find(x => x.id === id); if (p) Object.assign(p, fila);
+    saved("Guardado"); renderAll();
+  } catch (e) { saved(errMsg(e), true); }
+}
 async function guardarPublicacion(id, valor){
   saved("Guardando…");
   try {
@@ -680,7 +722,7 @@ async function guardarPublicacion(id, valor){
     if(e || !f) throw e || new Error("No se encontró el post.");
     const patch = publicacionEnJson(f) ? {seo:{...(f.seo || {}),publicacion:valor}} : {publicacion:valor || null};
     let q=sb.from("posts").update(patch).eq("id",id);
-    if("seo" in patch) q=f.seo==null?q.is("seo",null):q.eq("seo",JSON.stringify(f.seo));
+    if("seo" in patch) q=candadoSeo(q,f);
     const {data:row,error}=await q.select("*").single();
     if(error || !row)throw error || new Error("El post cambió. Vuelve a abrirlo e intenta otra vez.");
     const p=posts.find(x=>x.id===id);if(p)Object.assign(p,row);
@@ -690,9 +732,10 @@ async function guardarPublicacion(id, valor){
 function editLong(p, k){
   const c = COLS.find(x => x.k === k), d = $("dlg");
   $("dlg-title").textContent = `${c.label}${p.fecha ? " · " + fmtCorto(p.fecha) : ""}`;
-  const inicial = k === "publicacion" ? publicacionDe(p) : p[k] || "";
+  const inicial = campoDe(p, k) || "";
   $("dlg-text").value = inicial;
-  d.onclose = () => { if (d.returnValue === "ok") { const v = $("dlg-text").value; if (v !== inicial) { if (k === "publicacion") guardarPublicacion(p.id, v); else savePatch(p.id, { [k]: v || null }, true); } } };
+  $("dlg-text").placeholder = k === "material_final" ? "Pega aquí los links del material ya terminado (uno por renglón)" : "";
+  d.onclose = () => { if (d.returnValue === "ok") { const v = $("dlg-text").value; if (v !== inicial) { if (k === "publicacion") guardarPublicacion(p.id, v); else if (k === "material_final") guardarMaterial(p.id, v); else savePatch(p.id, { [k]: v || null }, true); } } };
   d.returnValue = ""; d.showModal(); $("dlg-text").focus();
 }
 function confirmDelete(p){
@@ -1617,6 +1660,7 @@ async function abrirPublicar(p){
   $("pub-cap").classList.toggle("vacio", !p.caption); $("pub-copy-cap").disabled = !p.caption;
   $("pub-copy-wrap").classList.toggle("hidden", !p.copy); $("pub-copy").textContent = p.copy || "";
   $("pub-cont-wrap").classList.toggle("hidden", !linksDe(p.contenido).length); $("pub-cont").innerHTML = chipsLinks(p.contenido);
+  if ($("pub-mat-wrap")) { $("pub-mat-wrap").classList.toggle("hidden", !materialDe(p).trim()); $("pub-mat").innerHTML = materialHtml(p); }
   $("pub-done").classList.toggle("hidden", st === "Publicado" || !lista("status").some(o => o.valor === "Publicado"));
   pmsg("");
   $("pub").classList.remove("hidden"); document.body.classList.add("sv-open");
@@ -1766,7 +1810,7 @@ async function nuevoDesdeFeed(tipo){
 
 /* ---------- Editor de post ---------- */
 const E_FIELDS = ["fecha","dia","semana","mes","tipo","pilar","status","cumplio","publicacion","copy","caption","inspo","contenido"];   // los comentarios van aparte, firmados
-let editorDirty = false, respInicial = "";
+let editorDirty = false, respInicial = "", matInicial = "";
 function emsg(t, warn){ const m = $("e-msg"); m.textContent = t || ""; m.classList.toggle("warn", !!warn); }
 function setPreview(src){ $("e-preview").innerHTML = src ? `<img src="${esc(src)}" alt="Imagen del post">` : "Subir imagen o portada<br><span class='note'>Vertical 4:5 se ve mejor</span>"; }
 function openEditor(p, yaAbierto){   // yaAbierto: el editor está en pantalla con otro post y solo se cambia su contenido
@@ -1779,7 +1823,8 @@ function openEditor(p, yaAbierto){   // yaAbierto: el editor está en pantalla c
   $("e-publicacion").value = publicacionDe(p);
   $("e-publicacion").disabled = false;
   $("e-publicacion").placeholder = "Resume la idea de la publicación en una o dos frases";
-  LINK_FIELDS.forEach(k => { $("e-"+k+"-links").innerHTML = chipsLinks(p[k]); });
+  matInicial = materialDe(p).trim(); if ($("e-material_final")) $("e-material_final").value = materialDe(p);
+  LINK_FIELDS.forEach(k => { const el = $("e-"+k+"-links"); if (el) el.innerHTML = chipsLinks(campoDe(p, k)); });
   pvIdx = 0; renderPreview(); renderSlides(); $("e-rmimg").classList.toggle("hidden", !p.imagen_path); emsg("");
   cargarHistorial(); iaLimpiar(); blCargar(p); seoCargar(p); pintarTomado(); pintarPrevBlog(); wpPintar();
   renderUltimo(); renderComentarios(); $("c-text").value = "";
@@ -1802,7 +1847,7 @@ window.addEventListener("popstate", () => { if (!$("editor").classList.contains(
 $("e-close").addEventListener("click", () => closeEditor());
 $("scrim").addEventListener("click", () => closeEditor());
 document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("editor").classList.contains("hidden") && !document.querySelector("dialog[open]")) closeEditor(); });
-$("editor").addEventListener("input", e => { if (!e.target.closest(".coments, .ia")) editorDirty = true; if (e.target.id === "e-inspo" || e.target.id === "e-contenido") $(e.target.id + "-links").innerHTML = chipsLinks(e.target.value); });
+$("editor").addEventListener("input", e => { if (!e.target.closest(".coments, .ia")) editorDirty = true; if (LINK_FIELDS.includes(e.target.id.slice(2)) && $(e.target.id + "-links")) $(e.target.id + "-links").innerHTML = chipsLinks(e.target.value); });
 $("editor").addEventListener("change", e => { if (e.target.closest(".coments, .ia")) return; editorDirty = true; if (e.target.id === "e-fecha" && e.target.value) { if (!$("e-dia").value) $("e-dia").value = diaDe(e.target.value); if (!$("e-mes").value) $("e-mes").value = mesDe(e.target.value); } });
 $("e-prev").addEventListener("click", () => moveBy(-1));
 $("e-next").addEventListener("click", () => moveBy(1));
@@ -1851,17 +1896,22 @@ $("e-save").addEventListener("click", async () => {
     if(publicacionEnJson(ultimo)){
       if(idea!==publicacionDe(ultimo))patch.seo={...seoAnterior,publicacion:idea};
     }else if(idea!==publicacionDe(ultimo))patch.publicacion=idea||null;
+    // Material final: va en el mismo JSON de extras. Solo se manda si se cambió aquí: así un editor abierto desde hace rato no pisa los links que alguien más pegó después
+    const elMat = $("e-material_final"), mat = elMat ? elMat.value.trim() : matInicial;
+    if (mat !== matInicial) { const s = { ...(patch.seo || seoAnterior) }; if (mat) s.material_final = mat; else delete s.material_final; patch.seo = s; }
     const old = current.imagen_path;
     if (pendingFile) patch.imagen_path = await uploadImage(pendingFile, current.id);
     emsg("Guardando…");
     let guardar=sb.from("posts").update(patch).eq("id", current.id);
-    if("seo" in patch) guardar=ultimo.seo==null?guardar.is("seo",null):guardar.eq("seo",JSON.stringify(ultimo.seo));
+    if("seo" in patch) guardar=candadoSeo(guardar,ultimo);
     const { data: fila, error } = await guardar.select("tomado_por,tomado_at" + (conResp() ? ",responsable" : "")).single();
     if (error) throw error;
     const fr = Array.isArray(fila) ? fila[0] : fila; if (fr) Object.assign(patch, fr);
     if (conResp() && $("e-responsable")) { respInicial = (fr && fr.responsable) || ""; $("e-responsable").innerHTML = personasHtml(respInicial); $("e-responsable").value = respInicial; }
     if (patch.imagen_path) { await signedUrls(allImagePaths([{ imagen_path: patch.imagen_path }])); if (old) sb.storage.from(CFG.bucket).remove([old, thumbOf(old)]); }
+    if (!("seo" in patch) && ultimo.seo) current.seo = ultimo.seo;   // los extras no se tocaron: se queda con lo último que hay guardado, no con lo que tenía este editor al abrirse
     Object.assign(current, patch); const i = posts.findIndex(p => p.id === current.id); if (i >= 0) posts[i] = current;
+    if (elMat) { matInicial = materialDe(current).trim(); elMat.value = materialDe(current); if ($("e-material_final-links")) $("e-material_final-links").innerHTML = chipsLinks(elMat.value); }
     if (patch.cuerpo) { const quedan = blImgs(patch.cuerpo), sobran = fotosAntes.filter(x => !quedan.includes(x)); if (sobran.length) sb.storage.from(CFG.bucket).remove(sobran.flatMap(x => [x, thumbOf(x)])); }   // fotos que se quitaron del artículo
     pendingFile = null; editorDirty = false; emsg("Guardado."); current.updated_by = user.email; current.updated_at = new Date().toISOString(); renderUltimo();
     $("e-title").textContent = current.fecha ? `Post del ${fmtCorto(current.fecha)}` : "Post nuevo";
@@ -2472,6 +2522,7 @@ async function exportarPDF(){
       ${p.inspo ? `<div class="lbl">Inspo / Referencia</div><div class="txt">${linkify(p.inspo)}</div>` : ""}
       ${publicacionDe(p) ? `<div class="lbl">Publicación</div><div class="txt">${linkify(publicacionDe(p))}</div>` : ""}
       ${p.contenido ? `<div class="lbl">Contenido</div><div class="txt">${linkify(p.contenido)}</div>` : ""}
+      ${materialDe(p).trim() ? `<div class="lbl">Material final</div><div class="txt">${linkify(materialDe(p))}</div>` : ""}
     </div></article>`; }).join("") || "<p>No hay publicaciones con fecha en este mes.</p>"}</section>`;
     const area = $("print-area"); area.innerHTML = h;
     await Promise.all([...area.querySelectorAll("img")].map(img => img.complete ? null : new Promise(r => { img.onload = img.onerror = r; setTimeout(r, 8000); })));
