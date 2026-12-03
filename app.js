@@ -73,6 +73,8 @@ const chip = (name, v) => { if (!v) return ""; const c = colorDe(name, v) || "#F
 const esPublicado = v => /^publicad[oa]$/i.test(String(v || "").trim());
 // Y uno terminado (listo, falta publicarlo) se pinta en azul
 const esTerminado = v => /^terminad[oa]$/i.test(String(v || "").trim());
+// Pendiente se conserva en planificación, pero nunca aparece en vistas de publicación.
+const esPendiente = v => /^pendientes?$/i.test(String(v || "").trim());
 const claseFila = s => esPublicado(s) ? "publicado" : esTerminado(s) ? "terminado" : "";
 
 const COLS = [
@@ -773,8 +775,8 @@ function fillSelects(){
   const fm = keep("ff-mes"), fs = keep("ff-status"), rm = keep("rs-mes");
   $("ff-mes").innerHTML = '<option value="">Todos</option>' + MESES.map(m => `<option>${m}</option>`).join("");
   $("rs-mes").innerHTML = '<option value="">Todos</option>' + MESES.map(m => `<option>${m}</option>`).join("");
-  $("ff-status").innerHTML = '<option value="">Todos</option>' + lista("status").map(o => `<option>${esc(o.valor)}</option>`).join("");
-  $("ff-mes").value = fm; $("ff-status").value = fs; $("rs-mes").value = rm;
+  $("ff-status").innerHTML = '<option value="">Todos</option>' + lista("status").filter(o => !esPendiente(o.valor)).map(o => `<option>${esc(o.valor)}</option>`).join("");
+  $("ff-mes").value = fm; $("ff-status").value = esPendiente(fs) ? "" : fs; $("rs-mes").value = rm;
   $("op-color").innerHTML = PALETA.map(([h, n]) => `<option value="${h}">${n}</option>`).join("");
 }
 $("ff-mes").addEventListener("change", renderFeed); $("ff-status").addEventListener("change", renderFeed);
@@ -786,13 +788,13 @@ const ICON = {
 const esInterno = p => /^contenidos?\s+bodas$/i.test(String(p.pilar || "").trim());
 function feedListTodo(){
   const m = $("ff-mes").value, s = $("ff-status").value;
-  return posts.filter(p => (!m || p.mes === m || (!p.mes && mesDe(p.fecha) === m)) && (!s || p.status === s));
+  return posts.filter(p => !esPendiente(p.status) && (!m || p.mes === m || (!p.mes && mesDe(p.fecha) === m)) && (!s || p.status === s));
 }
 function feedList(){ return feedListTodo().filter(p => !esInterno(p)); }
 // Solo lo que aparece en la cuadrícula de Instagram: historias y otras plataformas quedan fuera
 const FUERA_DEL_FEED = ["Historia", "Pin", "TikTok", "Video YT", "Blog"];
 // La pauta (categoría "Pauta") es publicidad: no aparece en el feed orgánico (cuadrícula, historias ni Facebook)
-const enFeed = p => !FUERA_DEL_FEED.includes(p.tipo) && !esPauta(p);
+const enFeed = p => !esPendiente(p.status) && !FUERA_DEL_FEED.includes(p.tipo) && !esPauta(p);
 const feedOrder = list => list.filter(enFeed).sort((a, b) => (a.orden ?? 0) - (b.orden ?? 0) || String(b.fecha || "").localeCompare(String(a.fecha || "")));
 const IG_I = {
   dots: '<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><circle cx="19" cy="12" r="1.4" fill="currentColor"/></svg>',
@@ -1505,7 +1507,7 @@ function htmlArticulo(p, conSeo){
   const d = p.fecha ? new Date(p.fecha + "T12:00:00") : null, mes = d ? d.toLocaleString("en-US", { month: "short" }) : "";
   const tit = x => x.copy || ((x.seo || {}).titulo || "").split("|")[0].trim() || "Sin título", h1 = tit(p);
   const tags = String(s.tags || "").split(",").map(x => x.trim()).filter(Boolean);
-  const otros = posts.filter(x => x.id !== p.id && x.tipo === "Blog"), rel = otros.slice(0, 4);
+  const otros = posts.filter(x => x.id !== p.id && x.tipo === "Blog" && !esPendiente(x.status)), rel = otros.slice(0, 4);
   const dmy = f => f ? String(f).slice(0, 10).split("-").reverse().join("/") : "";          // 13/02/2025, como las pone el sitio
   // Anterior y siguiente: el sitio los ordena por fecha
   const orden = otros.filter(x => x.fecha).concat(p.fecha ? [p] : []).sort((a, b) => a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : 0), yo = orden.indexOf(p);
