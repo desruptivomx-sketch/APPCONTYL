@@ -60,7 +60,7 @@ function porDefecto(campos) {
    La copia que vive en la app se genera con app/publicar.py: no editarla ahí.
    Usa render() y revisar() de plantillas/render.js, que publicar.py antepone a este archivo. */
 window.Correos = (function () {
-  var sb, usuario, nombreDe, raiz, datos = null, abierto = null, valores = {}, sucio = false, guardando = null, tGuardar = 0, ultimoHtml = "";
+  var sb, usuario, nombreDe, raiz, datos = null, abierto = null, valores = {}, sucio = false, guardando = null, tGuardar = 0, ultimoHtml = "", eligiendo = false;
   var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); };
   var ASUNTO = { clave: "asunto", grupo: "Bandeja de entrada", etiqueta: "Asunto", tipo: "texto", max: 60 };
   var ETIQUETA = { borrador: "Borrador", listo: "Listo para revisión", aprobado: "Aprobado" };
@@ -73,7 +73,7 @@ window.Correos = (function () {
   function iniciar(opciones) { sb = opciones.sb; usuario = opciones.usuario; nombreDe = opciones.nombreDe; raiz = document.getElementById("view-correos"); }
 
   async function mostrar() {
-    if (!raiz || abierto) return;
+    if (!raiz || abierto || eligiendo) return;
     if (!datos) raiz.innerHTML = '<p class="note">Cargando correos…</p>';
     await cargar(); if (!abierto) pintarLista();
   }
@@ -119,13 +119,30 @@ window.Correos = (function () {
       '<p class="co-msg" id="co-msg" role="status"></p>' + aprob;
   }
 
-  async function nuevo() {
-    var p = datos.plantillas[0], v = {};
+  /* ---------- Elegir plantilla ---------- */
+  function nuevo() {
+    eligiendo = true;
+    var tarjetas = datos.plantillas.map(function (p, i) {
+      return '<li class="co-pl"><div class="co-pl-mini" aria-hidden="true"><iframe tabindex="-1" data-mini="' + i + '" title=""></iframe></div><div class="co-pl-pie"><b>' + esc(p.nombre) + "</b><small>" + p.campos.length + ' campos editables: textos, enlaces y fotos</small><button class="btn small" type="button" data-plantilla="' + esc(p.clave) + '">Usar esta plantilla</button></div></li>';
+    }).join("");
+    raiz.innerHTML = '<div class="co-barra"><button class="btn ghost small" type="button" data-acc="lista">← Correos</button><span class="co-msg grow" id="co-msg" role="status"></span></div>' +
+      '<div class="co-cab"><div><h2>Elige una plantilla</h2><p class="co-sub">Cada plantilla es un diseño aprobado: cambias el contenido, no la forma.</p></div></div><ul class="co-pls">' + tarjetas + "</ul>";
+    raiz.querySelectorAll("iframe[data-mini]").forEach(function (f) {
+      var p = datos.plantillas[Number(f.dataset.mini)], v = {};
+      p.campos.forEach(function (c) { v[c.clave] = c.ejemplo; });
+      try { f.srcdoc = render(p.html, p.campos, v).split("{{URL_BAJA}}").join("#"); } catch (e) {}
+    });
+    window.scrollTo(0, 0);
+  }
+
+  async function crear(clave, boton) {
+    var p = datos.plantillas.find(function (x) { return x.clave === clave; }), v = {};
+    if (!p) return;
     p.campos.forEach(function (c) { v[c.clave] = c.ejemplo; });
-    msg("Creando…");
+    boton.disabled = true; msg("Creando…");
     var r = await sb.rpc("correos_guardar", { p_id: null, p_plantilla: p.clave, p_asunto: "", p_contenido: v });
-    if (r.error) return msg(error(r.error), true);
-    await cargar(); abrir(r.data);
+    if (r.error) { boton.disabled = false; return msg(error(r.error), true); }
+    eligiendo = false; await cargar(); abrir(r.data);
   }
 
   /* ---------- Editor ---------- */
@@ -263,6 +280,8 @@ window.Correos = (function () {
     var b = e.target.closest("button"); if (!b) return;
     if (b.id === "co-nuevo") return nuevo();
     if (b.dataset.abrir) return abrir(b.dataset.abrir);
+    if (b.dataset.plantilla) return crear(b.dataset.plantilla, b);
+    if (b.dataset.acc === "lista") { eligiendo = false; return pintarLista(); }
     if (b.dataset.acc) return accion(b.dataset.acc, b);
     if (b.dataset.ancho) { raiz.querySelectorAll(".co-ancho button").forEach(function (o) { o.setAttribute("aria-pressed", String(o === b)); }); q("#co-marco").classList.toggle("movil", b.dataset.ancho === "movil"); setTimeout(alto, 300); }
   });
