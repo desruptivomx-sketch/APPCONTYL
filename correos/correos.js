@@ -325,6 +325,7 @@ window.Correos = (function () {
     }).join("");
     var e = abierto.estado, b = [];
     if (e !== "aprobado") b.push('<button class="btn ghost small" type="button" data-acc="prueba">Enviarme una prueba</button>');
+    if (e !== "aprobado" && datos.aprobador) b.push('<button class="btn ghost small" type="button" data-acc="bandeja" title="Manda cuatro variantes a tu correo para ver cuál cae en Principal">Probar bandeja</button>');
     if (e === "borrador") b.push('<button class="btn small" type="button" data-acc="listo">Marcar listo para revisión</button>');
     if (e === "listo") b.push('<button class="btn ghost small" type="button" data-acc="borrador">Regresar a borrador</button>');
     if (e !== "aprobado" && datos.aprobador) b.push('<button class="btn small" type="button" data-acc="aprobar">Aprobar</button>');
@@ -445,6 +446,10 @@ window.Correos = (function () {
     try {
       if (!(await guardar())) return;
       if (a === "prueba") { msg("Enviando prueba…"); var p = await funcion("prueba"); msg("Prueba enviada a " + p.para + ". Revisa tu bandeja."); return; }
+      if (a === "bandeja") {
+        msg("Enviando cuatro variantes…"); var pb = await funcion("bandeja");
+        return msg("Te mandé 4 correos a " + pb.para + ", con una letra al final del asunto. Dime en qué pestaña cayó cada uno. " + pb.variantes.join(" · "));
+      }
       if (a === "aprobar") { msg("Aprobando…"); await funcion("aprobar"); }
       else if (a === "eliminar") { var r = await sb.rpc("correos_eliminar", { p_id: abierto.id }); if (r.error) throw r.error; abierto = null; await cargar(); return pintarLista(); }
       else { var s = await sb.rpc("correos_estado", { p_id: abierto.id, p_estado: a }); if (s.error) throw s.error; }
