@@ -116,7 +116,8 @@ window.Correos = (function () {
       : "";
     var aprob = datos.admin ? '<section class="co-caja"><h3>Quién puede aprobar</h3><p class="co-sub">Cualquiera del equipo redacta y se envía pruebas. Solo estas personas aprueban un correo para envío.</p>' +
       datos.equipo.map(function (m) { var si = m.admin || datos.aprobadores.indexOf(m.email) >= 0; return '<label><input type="checkbox" data-aprob="' + esc(m.email) + '"' + (si ? " checked" : "") + (m.admin ? " disabled" : "") + "> " + esc(m.nombre || m.email) + (m.admin ? " (administra)" : "") + "</label>"; }).join("") + "</section>" : "";
-    raiz.innerHTML = '<div class="co-cab"><div><h2>Correos</h2><p class="co-sub">Remitente: ' + esc(a.remitente || "") + " · " + esc(estado) + "</p></div>" + nueva + "</div>" +
+    var verEnviados = datos.aprobador ? '<button class="btn ghost small" type="button" data-acc="enviados">Enviados</button>' : "";
+    raiz.innerHTML = '<div class="co-cab"><div><h2>Correos</h2><p class="co-sub">Remitente: ' + esc(a.remitente || "") + " · " + esc(estado) + '</p></div><div class="co-fila" style="margin:0">' + verEnviados + nueva + "</div></div>" +
       (datos.correos.length ? '<ul class="co-lista">' + filas + "</ul>" : '<div class="co-vacio"><p>Aún no hay correos. Empieza uno sobre la plantilla aprobada.</p></div>') +
       '<p class="co-msg" id="co-msg" role="status"></p>' + cajaListas() + cajaMotor() + aprob;
     contarPegado();
@@ -232,6 +233,43 @@ window.Correos = (function () {
       '<p class="co-sub">' + esc(aviso) + "</p></section>";
   }
 
+
+  /* ---------- Enviados ---------- */
+  var historial = null, filtro = "todos", busca = "";
+  var ESTADO_ENVIO = { enviado: "Enviado", pendiente: "Pendiente", enviando: "Saliendo", fallido: "Falló", cancelado: "Cancelado" };
+  function situacion(f) {
+    if (f.entrega === "queja") return { t: "Marcó spam", c: "mal" };
+    if (f.entrega === "rebote") return { t: "Rebotó", c: "mal" };
+    if (f.estado === "enviado") return { t: f.entrega === "entregado" ? "Entregado" : "Enviado", c: "aprobado" };
+    if (f.estado === "fallido") return { t: "Falló", c: "mal" };
+    if (f.estado === "cancelado") return { t: "Cancelado", c: "" };
+    return { t: ESTADO_ENVIO[f.estado] || f.estado, c: "listo" };
+  }
+  async function verEnviados() {
+    eligiendo = true; msg("Cargando…");
+    var r = await sb.rpc("correos_enviados", { p_limite: 500 });
+    if (r.error) { eligiendo = false; return msg(error(r.error), true); }
+    historial = r.data; filtro = "todos"; busca = ""; pintarEnviados(); window.scrollTo(0, 0);
+  }
+  function pintarEnviados() {
+    var t = historial.totales, grupos = [["todos", "Todos"], ["enviado", "Enviados (" + t.enviados + ")"], ["pendiente", "Pendientes (" + t.pendientes + ")"], ["fallido", "Fallidos (" + t.fallidos + ")"], ["cancelado", "Cancelados (" + t.cancelados + ")"]];
+    var b = busca.trim().toLowerCase();
+    var filas = historial.filas.filter(function (f) {
+      var e = f.estado === "enviando" ? "pendiente" : f.estado;
+      return (filtro === "todos" || e === filtro) && (!b || (f.email + " " + (f.nombre || "") + " " + (f.asunto || "")).toLowerCase().indexOf(b) >= 0);
+    });
+    var cuerpo = filas.map(function (f) {
+      var s = situacion(f), cuando = f.enviado_en ? fecha(f.enviado_en) : "Programado: " + fecha(f.programado_para);
+      return "<tr><td><b>" + esc(f.nombre || f.email) + "</b>" + (f.nombre ? "<small>" + esc(f.email) + "</small>" : "") + "</td><td>" + esc(f.asunto || "Sin asunto") + (f.es_prueba ? ' <span class="co-chip">Prueba</span>' : "") + "</td><td>" + esc(cuando) + '</td><td><span class="co-chip ' + s.c + '">' + s.t + "</span>" + (f.error && f.estado !== "enviado" ? "<small>" + esc(f.error) + "</small>" : "") + "</td></tr>";
+    }).join("");
+    var viejo = q("#co-busca"), teniaFoco = viejo && document.activeElement === viejo;
+    raiz.innerHTML = '<div class="co-barra"><button class="btn ghost small" type="button" data-acc="lista">← Correos</button><span class="co-msg grow" id="co-msg" role="status"></span></div>' +
+      '<div class="co-cab"><div><h2>Enviados</h2><p class="co-sub">A quién se le envió cada correo y cómo terminó. Se muestran los ' + historial.filas.length + ' más recientes.</p></div></div>' +
+      '<div class="co-fila co-filtros"><div class="co-ancho" role="group" aria-label="Filtrar por estado">' + grupos.map(function (g) { return '<button type="button" data-filtro="' + g[0] + '" aria-pressed="' + (filtro === g[0]) + '">' + g[1] + "</button>"; }).join("") + '</div><input type="search" id="co-busca" placeholder="Buscar correo, nombre o asunto" aria-label="Buscar" value="' + esc(busca) + '"></div>' +
+      (filas.length ? '<div class="co-tabla"><table><thead><tr><th>Destinatario</th><th>Correo</th><th>Cuándo</th><th>Estado</th></tr></thead><tbody>' + cuerpo + "</tbody></table></div>"
+        : '<div class="co-vacio"><p>' + (historial.filas.length ? "Nada coincide con ese filtro." : "Todavía no se ha enviado ni programado ningún correo.") + "</p></div>");
+    if (teniaFoco) { var n = q("#co-busca"); n.focus(); n.setSelectionRange(busca.length, busca.length); }
+  }
 
   /* ---------- Elegir plantilla ---------- */
   function nuevo() {
@@ -422,6 +460,8 @@ window.Correos = (function () {
     if (b.dataset.abrir) return abrir(b.dataset.abrir);
     if (b.dataset.plantilla) return crear(b.dataset.plantilla, b);
     if (b.dataset.acc === "lista") { eligiendo = false; return pintarLista(); }
+    if (b.dataset.acc === "enviados") return verEnviados();
+    if (b.dataset.filtro) { filtro = b.dataset.filtro; return pintarEnviados(); }
     if (b.dataset.motor) return motor(b.dataset.motor, b);
     if (b.dataset.listaBorrar) return borrarLista(b.dataset.listaBorrar, b);
     if (b.dataset.acc) return accion(b.dataset.acc, b);
@@ -429,6 +469,7 @@ window.Correos = (function () {
   });
   document.addEventListener("input", function (e) {
     if (e.target.id === "co-l-texto") return contarPegado();
+    if (e.target.id === "co-busca") { busca = e.target.value; return pintarEnviados(); }
     if (e.target.id === "co-directo") { var nd = leerContactos(e.target.value).length; q("#co-directo-n").textContent = nd ? nd + (nd === 1 ? " correo" : " correos") : ""; return; }
     var d = raiz && e.target.closest && e.target.closest(".co-campo[data-clave]"); if (!d || !raiz.contains(d) || e.target.type === "file") return;
     cambio(d.dataset.clave, e.target.value);

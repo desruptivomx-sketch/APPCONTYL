@@ -75,3 +75,16 @@
 .co-caja + .co-ed{margin-top:16px}
 .co-prog .co-ancha{flex:1;min-width:260px}
 .co-prog textarea{width:100%;font:inherit;font-size:14px;border:1px solid var(--rosa);border-radius:6px;padding:8px 10px;background:#fff;color:var(--gris);resize:vertical}
+
+/* Enviados */
+.co-chip.mal{background:#F7E1DB;border-color:#E3B3A6;color:#8A2A12}
+.co-filtros{justify-content:space-between;margin:0 0 12px}
+.co-filtros .co-ancho{flex-wrap:wrap;border-radius:18px}
+.co-filtros input{flex:1;min-width:200px;max-width:340px;font:inherit;font-size:14px;min-height:38px;border:1px solid var(--rosa);border-radius:6px;padding:6px 10px;background:#fff;color:var(--gris)}
+.co-tabla{overflow-x:auto;border:1px solid var(--linea);border-radius:8px;background:#fff}
+.co-tabla table{width:100%;border-collapse:collapse;font-size:14px}
+.co-tabla th{text-align:left;font-size:12px;font-weight:700;color:var(--chocolate);padding:9px 12px;border-bottom:1px solid var(--linea);background:var(--marfil);white-space:nowrap}
+.co-tabla td{padding:9px 12px;border-bottom:1px solid var(--linea);vertical-align:top}
+.co-tabla tr:last-child td{border-bottom:0}
+.co-tabla small{display:block;color:var(--chocolate);font-size:12.5px;word-break:break-word}
+.co-tabla td:nth-child(3){white-space:nowrap}
