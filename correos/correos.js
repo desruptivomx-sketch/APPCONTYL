@@ -224,9 +224,11 @@ window.Correos = (function () {
     var a = envio.ajustes || {};
     var aviso = a.pausado ? "Los envíos están en pausa: lo que programes saldrá cuando quien administra los active." : (a.modo === "prueba" ? "Modo prueba: de la lista, solo recibirán los correos del equipo." : "Envíos activos: saldrá a las parejas en tandas, hasta " + a.tope_diario + " por día.");
     var opciones = envio.listas.map(function (l) { return '<option value="' + l.id + '">' + esc(l.nombre) + " (" + l.enviables + ")</option>"; }).join("");
+    var cancelar = av && av.pendientes ? '<button class="btn ghost small" type="button" data-acc="cancelar-envio">Cancelar pendientes</button>' : "";
     return '<section class="co-caja"><h3>Enviar a parejas</h3>' + avance +
-      (opciones ? '<div class="co-fila co-prog"><div class="co-campo"><label for="co-lista"><span>Lista</span></label><select id="co-lista">' + opciones + '</select></div><div class="co-campo"><label for="co-cuando"><span>Cuándo (vacío: en la siguiente tanda)</span></label><input type="datetime-local" id="co-cuando"></div><button class="btn small" type="button" data-acc="programar">Programar envío</button>' + (av && av.pendientes ? '<button class="btn ghost small" type="button" data-acc="cancelar-envio">Cancelar pendientes</button>' : "") + "</div>"
-        : '<p class="co-sub">Primero crea una lista de destinatarios en la pantalla de Correos.</p>') +
+      '<div class="co-fila co-prog"><div class="co-campo co-ancha"><label for="co-directo"><span>Escribe uno o varios correos (uno por línea; el nombre es opcional: correo, nombre)</span><span class="n" id="co-directo-n"></span></label><textarea id="co-directo" rows="2" spellcheck="false" placeholder="pareja@correo.com, Emma"></textarea></div><button class="btn small" type="button" data-acc="programar-directo">Enviar a estos correos</button></div>' +
+      (opciones ? '<div class="co-fila co-prog"><div class="co-campo"><label for="co-lista"><span>O elige una lista</span></label><select id="co-lista">' + opciones + '</select></div><button class="btn small" type="button" data-acc="programar">Enviar a la lista</button></div>' : "") +
+      '<div class="co-fila co-prog"><div class="co-campo"><label for="co-cuando"><span>Cuándo (vacío: en la siguiente tanda)</span></label><input type="datetime-local" id="co-cuando"></div>' + cancelar + "</div>" +
       '<p class="co-sub">' + esc(aviso) + "</p></section>";
   }
 
@@ -384,6 +386,16 @@ window.Correos = (function () {
       var idp = abierto.id; await cargar(); abrir(idp);
       return msg("Programados: " + pr.data.programados + (pr.data.omitidos ? ". Omitidos: " + pr.data.omitidos + " (de baja o ya lo tenían)." : "."));
     }
+    if (a === "programar-directo") {
+      var filas = leerContactos(q("#co-directo").value), cuandoD = q("#co-cuando").value;
+      if (!filas.length) return msg("Escribe al menos un correo.", true);
+      if (!dosToques(boton, "¿Enviar a " + filas.length + (filas.length === 1 ? " correo" : " correos") + "? Toca otra vez")) return;
+      boton.disabled = true;
+      var pd = await sb.rpc("correos_programar_directo", { p_correo: abierto.id, p_filas: filas, p_cuando: cuandoD ? new Date(cuandoD).toISOString() : null });
+      if (pd.error) { boton.disabled = false; return msg(error(pd.error), true); }
+      var idd = abierto.id; await cargar(); abrir(idd);
+      return msg("Programados: " + pd.data.programados + (pd.data.omitidos ? ". Omitidos: " + pd.data.omitidos + " (de baja o ya lo tenían)" : "") + (pd.data.mal_escritos ? ". Mal escritos: " + pd.data.mal_escritos : "") + ".");
+    }
     if (a === "cancelar-envio") {
       if (!dosToques(boton, "¿Cancelar pendientes? Toca otra vez")) return;
       var ca = await sb.rpc("correos_cancelar", { p_correo: abierto.id });
@@ -417,6 +429,7 @@ window.Correos = (function () {
   });
   document.addEventListener("input", function (e) {
     if (e.target.id === "co-l-texto") return contarPegado();
+    if (e.target.id === "co-directo") { var nd = leerContactos(e.target.value).length; q("#co-directo-n").textContent = nd ? nd + (nd === 1 ? " correo" : " correos") : ""; return; }
     var d = raiz && e.target.closest && e.target.closest(".co-campo[data-clave]"); if (!d || !raiz.contains(d) || e.target.type === "file") return;
     cambio(d.dataset.clave, e.target.value);
   });

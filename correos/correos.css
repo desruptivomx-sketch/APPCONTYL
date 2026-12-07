@@ -73,3 +73,5 @@
 .co-prog .co-campo{margin-top:0;min-width:200px}
 .co-prog select,.co-prog input{width:100%;font:inherit;font-size:14px;min-height:38px;border:1px solid var(--rosa);border-radius:6px;padding:6px 8px;background:#fff;color:var(--gris)}
 .co-caja + .co-ed{margin-top:16px}
+.co-prog .co-ancha{flex:1;min-width:260px}
+.co-prog textarea{width:100%;font:inherit;font-size:14px;border:1px solid var(--rosa);border-radius:6px;padding:8px 10px;background:#fff;color:var(--gris);resize:vertical}
