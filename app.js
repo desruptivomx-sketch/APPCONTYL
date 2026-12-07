@@ -300,11 +300,12 @@ const pfFoto = k => urlOf(pf(k).foto_path) || "";
 const pfDato = (k, campo, def = "—") => (pf(k)[campo] || "").toString().trim() || def;
 async function loadPosts(){
   const { data, error } = await sb.from("posts").select("*").order("fecha", { ascending: true, nullsFirst: false });
-  if (error) { saved(errMsg(error), true); return; }
+  if (error) { saved(errMsg(error), true); return false; }
   posts = data || [];
   renderAll();                       // pinta de inmediato
   await signedUrls(allImagePaths(posts));
   renderAll();                       // y luego con imágenes
+  return true;
 }
 function subscribe(){
   if (channel) sb.removeChannel(channel);
@@ -340,6 +341,21 @@ document.addEventListener("visibilitychange", async () => {
   // Si la base estrenó responsables y avisos con la app abierta, al volver a ella se encienden sin tener que recargar
   if (hayAvisos || conResp()) { await loadAvisos(); if (hayAvisos && !canalAvisos) suscribirAvisos(); }
 });
+/* ---------- Botón Actualizar: vuelve a pedir todo (y la versión nueva de la app, si la hay) sin cerrarla ---------- */
+let refrescando = false;
+async function refrescar(){
+  if (refrescando || !user) return;
+  const b = $("btn-refrescar"); refrescando = true; b.classList.add("girando"); b.disabled = true;
+  try {
+    if (!navigator.onLine) { saved("Sin conexión: no se pudo actualizar.", true); return; }
+    // Si se publicó una versión nueva, la app la toma aquí y se recarga sola (ver «Actualización automática»)
+    try { const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration(); if (reg) await reg.update(); } catch (_) {}
+    const [, ok] = await Promise.all([loadOpciones(), loadPosts(), loadTeam(), loadComentarios(), loadPerfiles(), loadAvisos()]);
+    if (ok) saved("Actualizado.");
+  } catch (_) { saved("No se pudo actualizar. Intenta de nuevo.", true); }
+  finally { refrescando = false; b.classList.remove("girando"); b.disabled = false; }
+}
+$("btn-refrescar").addEventListener("click", refrescar);
 
 /* ---------- Vistas ---------- */
 const VIEWS = ["parrilla","feed","resumen","correos","ajustes"];
