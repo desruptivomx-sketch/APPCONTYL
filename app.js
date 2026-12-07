@@ -20,6 +20,7 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt
 
 if (!window.supabase || !CFG) { document.body.innerHTML = '<p style="padding:24px;font-family:sans-serif">No se pudo cargar la página. Revisa tu conexión y recarga.</p>'; return; }
 const sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, { auth: { persistSession: true, detectSessionInUrl: true } });
+if (window.Correos) window.Correos.iniciar({ sb, usuario: () => user, nombreDe: e => nombreDe(e) });
 
 /* ---------- App instalable ---------- */
 // Actualización automática: cuando se publica una versión nueva, la app la toma sola
@@ -341,7 +342,7 @@ document.addEventListener("visibilitychange", async () => {
 });
 
 /* ---------- Vistas ---------- */
-const VIEWS = ["parrilla","feed","resumen","ajustes"];
+const VIEWS = ["parrilla","feed","resumen","correos","ajustes"];
 function setView(v){
   if (!VIEWS.includes(v)) v = "parrilla";
   view = v;
@@ -407,6 +408,7 @@ function renderAll(fromRemote){
   if (view === "parrilla") renderTable();
   if (view === "feed") renderFeed();
   if (view === "resumen") renderResumen();
+  if (view === "correos" && window.Correos && !fromRemote) window.Correos.mostrar().catch(() => {});   // pantalla de mailingycl (correos/correos.js)
   if (view === "ajustes") { renderOpts(); renderTeam(); if (esAdmin) loadUso(); }
 }
 document.addEventListener("focusout", () => setTimeout(() => { if (pendingRender && !$("tbody").contains(document.activeElement)) renderAll(); }, 0));
