@@ -60,7 +60,7 @@ function porDefecto(campos) {
    La copia que vive en la app se genera con app/publicar.py: no editarla ahí.
    Usa render() y revisar() de plantillas/render.js, que publicar.py antepone a este archivo. */
 window.Correos = (function () {
-  var sb, usuario, nombreDe, raiz, datos = null, abierto = null, valores = {}, sucio = false, guardando = null, tGuardar = 0, ultimoHtml = "", eligiendo = false;
+  var sb, usuario, nombreDe, raiz, datos = null, abierto = null, valores = {}, sucio = false, guardando = null, tGuardar = 0, ultimoHtml = "", eligiendo = false, envio = { ajustes: {}, listas: [], avance: {} };
   var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); };
   var ASUNTO = { clave: "asunto", grupo: "Bandeja de entrada", etiqueta: "Asunto", tipo: "texto", max: 60 };
   var ETIQUETA = { borrador: "Borrador", listo: "Listo para revisión", aprobado: "Aprobado" };
@@ -82,6 +82,8 @@ window.Correos = (function () {
     var r = await sb.rpc("correos_inicio");
     if (r.error) { raiz.innerHTML = '<p class="co-msg mal">' + esc(error(r.error)) + "</p>"; datos = null; throw r.error; }
     datos = r.data; subirRecursos();
+    var r2 = await sb.rpc("correos_envio_inicio");
+    envio = r2.error ? { ajustes: datos.ajustes || {}, listas: [], avance: {} } : r2.data;
   }
 
   /* Las fotos de ejemplo de cada plantilla viven en el repositorio; la primera vez se copian al almacén público. */
@@ -103,8 +105,8 @@ window.Correos = (function () {
 
   /* ---------- Lista ---------- */
   function pintarLista() {
-    var a = datos.ajustes || {};
-    var estado = a.pausado ? "Envíos en pausa" : (a.modo === "prueba" ? "Modo prueba: solo salen correos al equipo" : "Envíos activos");
+    var a = Object.assign({}, datos.ajustes, envio.ajustes);
+    var estado = textoMotor();
     var filas = datos.correos.map(function (c) {
       var quien = c.estado === "aprobado" ? "Aprobó " + nom(c.aprobado_por) + " · " + fecha(c.aprobado_en) : "Editó " + nom(c.editado_por || c.autor) + " · " + fecha(c.actualizado_en);
       return '<li><div class="grow"><b>' + esc(c.asunto || "Sin asunto") + "</b><small>" + esc(quien) + (c.enviados ? " · " + c.enviados + " enviados" : "") + '</small></div><span class="co-chip ' + c.estado + '">' + ETIQUETA[c.estado] + '</span><button class="btn ghost small" type="button" data-abrir="' + c.id + '">Abrir</button></li>';
@@ -116,8 +118,118 @@ window.Correos = (function () {
       datos.equipo.map(function (m) { var si = m.admin || datos.aprobadores.indexOf(m.email) >= 0; return '<label><input type="checkbox" data-aprob="' + esc(m.email) + '"' + (si ? " checked" : "") + (m.admin ? " disabled" : "") + "> " + esc(m.nombre || m.email) + (m.admin ? " (administra)" : "") + "</label>"; }).join("") + "</section>" : "";
     raiz.innerHTML = '<div class="co-cab"><div><h2>Correos</h2><p class="co-sub">Remitente: ' + esc(a.remitente || "") + " · " + esc(estado) + "</p></div>" + nueva + "</div>" +
       (datos.correos.length ? '<ul class="co-lista">' + filas + "</ul>" : '<div class="co-vacio"><p>Aún no hay correos. Empieza uno sobre la plantilla aprobada.</p></div>') +
-      '<p class="co-msg" id="co-msg" role="status"></p>' + aprob;
+      '<p class="co-msg" id="co-msg" role="status"></p>' + cajaListas() + cajaMotor() + aprob;
+    contarPegado();
   }
+
+  function textoMotor() {
+    var a = envio.ajustes || {};
+    if (a.pausado) return "Envíos en pausa";
+    if (a.modo === "prueba") return "Modo prueba: solo recibe el equipo";
+    return "Envíos activos · " + (envio.enviados_hoy || 0) + " de " + a.tope_diario + " enviados hoy";
+  }
+
+  function cajaMotor() {
+    if (!datos.admin) return "";
+    var a = envio.ajustes || {};
+    return '<section class="co-caja"><h3>Envíos</h3><p class="co-sub">' + esc(textoMotor()) + ". Salen de " + a.hora_inicio + " a " + a.hora_fin + " h, hasta " + a.tope_diario + " por día, en tandas cada 10 minutos." +
+      (a.modo === "prueba" ? " En modo prueba, aunque se programe un envío, solo lo reciben los correos del equipo." : " Los envíos programados llegan a las parejas.") + '</p><div class="co-fila">' +
+      '<button class="btn ' + (a.pausado ? "" : "ghost ") + 'small" type="button" data-motor="' + (a.pausado ? "activar" : "pausar") + '">' + (a.pausado ? "Activar envíos" : "Pausar envíos") + "</button>" +
+      '<button class="btn ghost small" type="button" data-motor="' + (a.modo === "prueba" ? "real" : "prueba") + '">' + (a.modo === "prueba" ? "Pasar a envío real" : "Volver a modo prueba") + "</button></div></section>";
+  }
+
+  function cajaListas() {
+    if (!datos.aprobador) return "";
+    var filas = envio.listas.map(function (l) {
+      return '<li><div class="grow"><b>' + esc(l.nombre) + "</b><small>" + l.total + " contactos · " + l.enviables + " pueden recibir" + (l.total - l.enviables ? " · " + (l.total - l.enviables) + " de baja" : "") + '</small></div><button class="btn ghost small" type="button" data-lista-borrar="' + l.id + '">Eliminar</button></li>';
+    }).join("");
+    return '<section class="co-caja"><h3>Listas de destinatarios</h3><p class="co-sub">Una lista es el grupo de parejas que recibirá un correo. Quien se dio de baja nunca recibe, aunque esté en la lista.</p>' +
+      (filas ? '<ul class="co-lista">' + filas + "</ul>" : "") +
+      '<form id="co-lista-form" class="co-nueva" autocomplete="off"><div class="co-campo"><label for="co-l-nombre"><span>Nombre de la lista nueva</span></label><input type="text" id="co-l-nombre" maxlength="80" placeholder="Leads de diciembre"></div>' +
+      '<div class="co-campo"><label for="co-l-texto"><span>Contactos: uno por línea, correo y nombre separados por coma</span><span class="n" id="co-l-n"></span></label><textarea id="co-l-texto" rows="5" spellcheck="false" placeholder="pareja@correo.com, Emma"></textarea></div>' +
+      '<div class="co-fila"><span class="btn ghost small elegir co-archivo">Cargar archivo CSV<input type="file" id="co-l-archivo" accept=".csv,text/csv,text/plain"></span><button class="btn small" type="submit">Guardar lista</button></div></form></section>';
+  }
+
+  /* Lee contactos pegados o de un CSV (por ejemplo, exportado de HubSpot). Devuelve [{email, nombre}]. */
+  function leerContactos(texto) {
+    var lineas = String(texto || "").split(/\r?\n/).filter(function (l) { return l.trim(); });
+    if (!lineas.length) return [];
+    var sep = [",", ";", "\t"].sort(function (x, y) { return lineas[0].split(y).length - lineas[0].split(x).length; })[0];
+    var partir = function (l) {
+      var out = [], cur = "", q = false;
+      for (var i = 0; i < l.length; i++) { var ch = l[i];
+        if (ch === '"') { if (q && l[i + 1] === '"') { cur += '"'; i++; } else q = !q; }
+        else if (ch === sep && !q) { out.push(cur); cur = ""; } else cur += ch; }
+      out.push(cur); return out.map(function (x) { return x.trim(); });
+    };
+    var filas = lineas.map(partir), cab = filas[0].map(function (x) { return x.toLowerCase(); }), ce = -1, cn = -1;
+    if (!cab.some(function (x) { return x.indexOf("@") >= 0; })) {
+      ce = cab.findIndex(function (x) { return /e-?mail|correo/.test(x); });
+      cn = cab.findIndex(function (x) { return /first.?name|nombre|^name$/.test(x); });
+      if (ce >= 0) filas.shift(); else ce = -1;
+    }
+    return filas.map(function (f) {
+      var ie = ce >= 0 ? ce : f.findIndex(function (x) { return x.indexOf("@") > 0; });
+      if (ie < 0 || !f[ie]) return null;
+      var n = cn >= 0 ? f[cn] : (ce >= 0 ? "" : (f.filter(function (x, i) { return i !== ie && x && x.indexOf("@") < 0; })[0] || ""));
+      return { email: f[ie], nombre: n || "" };
+    }).filter(Boolean);
+  }
+  function contarPegado() {
+    var t = q("#co-l-texto"), n = q("#co-l-n"); if (!t || !n) return;
+    var c = leerContactos(t.value).length; n.textContent = c ? c + (c === 1 ? " contacto" : " contactos") : "";
+  }
+
+  async function guardarLista() {
+    var nombre = q("#co-l-nombre").value.trim(), filas = leerContactos(q("#co-l-texto").value);
+    if (!nombre) return msg("Ponle nombre a la lista.", true);
+    if (!filas.length) return msg("No encontré ningún correo en lo que pegaste.", true);
+    msg("Guardando lista…");
+    var r = await sb.rpc("correos_lista_guardar", { p_nombre: nombre, p_filas: filas });
+    if (r.error) return msg(error(r.error), true);
+    await cargar(); pintarLista();
+    msg("Lista guardada: " + r.data.guardados + " contactos" + (r.data.descartados ? ". Se descartaron " + r.data.descartados + " por repetidos o mal escritos." : "."));
+  }
+
+  function dosToques(boton, pregunta) {
+    if (boton.dataset.seguro === "1") return true;
+    var antes = boton.textContent; boton.dataset.seguro = "1"; boton.textContent = pregunta;
+    setTimeout(function () { if (boton.isConnected) { boton.dataset.seguro = ""; boton.textContent = antes; } }, 4500);
+    return false;
+  }
+
+  async function motor(que, boton) {
+    var a = envio.ajustes, pausado = a.pausado, modo = a.modo;
+    if (que === "activar") pausado = false; else if (que === "pausar") pausado = true;
+    else if (que === "prueba") modo = "prueba";
+    else if (que === "real") { if (!dosToques(boton, "Las parejas recibirán correos. Toca otra vez")) return; modo = "produccion"; }
+    var r = await sb.rpc("correos_ajustes", { p_pausado: pausado, p_modo: modo });
+    if (r.error) return msg(error(r.error), true);
+    await cargar(); pintarLista(); msg("Listo: " + textoMotor().toLowerCase() + ".");
+  }
+
+  async function borrarLista(id, boton) {
+    if (!dosToques(boton, "¿Eliminar? Toca otra vez")) return;
+    var r = await sb.rpc("correos_lista_eliminar", { p_id: id });
+    if (r.error) return msg(error(r.error), true);
+    await cargar(); pintarLista(); msg("Lista eliminada. Los contactos y su historial se conservan.");
+  }
+
+  /* Panel de envío de un correo aprobado */
+  function panelEnvio() {
+    var av = (envio.avance || {})[abierto.id], partes = [];
+    if (av) { if (av.enviados) partes.push(av.enviados + " enviados"); if (av.pendientes) partes.push(av.pendientes + " pendientes"); if (av.fallidos) partes.push(av.fallidos + " fallidos"); if (av.cancelados) partes.push(av.cancelados + " cancelados"); }
+    var avance = '<p class="co-sub">' + (partes.length ? esc(partes.join(" · ")) + (av.proximo && av.pendientes ? ". Siguiente tanda: " + esc(fecha(av.proximo)) : "") : "Todavía no se ha enviado a nadie.") + "</p>";
+    if (!datos.aprobador) return '<section class="co-caja"><h3>Envío</h3>' + avance + "</section>";
+    var a = envio.ajustes || {};
+    var aviso = a.pausado ? "Los envíos están en pausa: lo que programes saldrá cuando quien administra los active." : (a.modo === "prueba" ? "Modo prueba: de la lista, solo recibirán los correos del equipo." : "Envíos activos: saldrá a las parejas en tandas, hasta " + a.tope_diario + " por día.");
+    var opciones = envio.listas.map(function (l) { return '<option value="' + l.id + '">' + esc(l.nombre) + " (" + l.enviables + ")</option>"; }).join("");
+    return '<section class="co-caja"><h3>Enviar a parejas</h3>' + avance +
+      (opciones ? '<div class="co-fila co-prog"><div class="co-campo"><label for="co-lista"><span>Lista</span></label><select id="co-lista">' + opciones + '</select></div><div class="co-campo"><label for="co-cuando"><span>Cuándo (vacío: en la siguiente tanda)</span></label><input type="datetime-local" id="co-cuando"></div><button class="btn small" type="button" data-acc="programar">Programar envío</button>' + (av && av.pendientes ? '<button class="btn ghost small" type="button" data-acc="cancelar-envio">Cancelar pendientes</button>' : "") + "</div>"
+        : '<p class="co-sub">Primero crea una lista de destinatarios en la pantalla de Correos.</p>') +
+      '<p class="co-sub">' + esc(aviso) + "</p></section>";
+  }
+
 
   /* ---------- Elegir plantilla ---------- */
   function nuevo() {
@@ -180,7 +292,7 @@ window.Correos = (function () {
     if (e !== "aprobado") b.push('<button class="btn ghost small" type="button" data-acc="eliminar">Eliminar</button>');
     raiz.innerHTML =
       '<div class="co-barra"><button class="btn ghost small" type="button" data-acc="volver">← Correos</button><span class="co-chip ' + e + '">' + ETIQUETA[e] + '</span><span class="co-msg grow" id="co-msg" role="status"></span>' + b.join("") + "</div>" +
-      (e === "aprobado" ? '<p class="co-sub" style="margin-bottom:10px">Aprobado por ' + esc(nom(abierto.aprobado_por)) + ". Ya no se puede editar. El envío a parejas se programa cuando esté cargada la lista de contactos.</p>" : "") +
+      (e === "aprobado" ? '<p class="co-sub" style="margin-bottom:10px">Aprobado por ' + esc(nom(abierto.aprobado_por)) + ". Ya no se puede editar.</p>" + panelEnvio() : "") +
       '<div class="co-ed"><form class="co-form" id="co-form" autocomplete="off">' + form + '</form>' +
       '<div class="co-prev"><div class="co-prev-cab"><span class="co-sub" id="co-estado" role="status"></span><div class="co-ancho" role="group" aria-label="Ancho de la vista previa"><button type="button" data-ancho="escritorio" aria-pressed="true">Escritorio</button><button type="button" data-ancho="movil" aria-pressed="false">Móvil</button></div></div>' +
       '<ul class="co-pend hidden" id="co-pend"></ul><div class="co-marco" id="co-marco"><div class="co-bandeja"><b>' + esc((datos.ajustes || {}).remitente || "") + '</b><p><b style="display:inline" id="co-b-asunto"></b> <span class="pre" id="co-b-pre"></span></p></div><iframe id="co-iframe" title="Vista previa del correo"></iframe></div></div></div>';
@@ -262,6 +374,22 @@ window.Correos = (function () {
 
   async function accion(a, boton) {
     if (a === "volver") { if (!(await guardar())) return; abierto = null; await cargar(); return pintarLista(); }
+    if (a === "programar") {
+      var sel = q("#co-lista"), lista = envio.listas.find(function (l) { return l.id === sel.value; }), cuando = q("#co-cuando").value;
+      if (!lista) return;
+      if (!dosToques(boton, "¿Enviar a " + lista.enviables + "? Toca otra vez")) return;
+      boton.disabled = true;
+      var pr = await sb.rpc("correos_programar", { p_correo: abierto.id, p_lista: lista.id, p_cuando: cuando ? new Date(cuando).toISOString() : null });
+      if (pr.error) { boton.disabled = false; return msg(error(pr.error), true); }
+      var idp = abierto.id; await cargar(); abrir(idp);
+      return msg("Programados: " + pr.data.programados + (pr.data.omitidos ? ". Omitidos: " + pr.data.omitidos + " (de baja o ya lo tenían)." : "."));
+    }
+    if (a === "cancelar-envio") {
+      if (!dosToques(boton, "¿Cancelar pendientes? Toca otra vez")) return;
+      var ca = await sb.rpc("correos_cancelar", { p_correo: abierto.id });
+      if (ca.error) return msg(error(ca.error), true);
+      var idc = abierto.id; await cargar(); abrir(idc); return msg("Se cancelaron " + ca.data + " envíos pendientes.");
+    }
     if (a === "eliminar" && boton.dataset.seguro !== "1") { boton.dataset.seguro = "1"; boton.textContent = "¿Eliminar? Toca otra vez"; setTimeout(function () { boton.dataset.seguro = ""; boton.textContent = "Eliminar"; }, 4000); return; }
     boton.disabled = true;
     try {
@@ -282,22 +410,29 @@ window.Correos = (function () {
     if (b.dataset.abrir) return abrir(b.dataset.abrir);
     if (b.dataset.plantilla) return crear(b.dataset.plantilla, b);
     if (b.dataset.acc === "lista") { eligiendo = false; return pintarLista(); }
+    if (b.dataset.motor) return motor(b.dataset.motor, b);
+    if (b.dataset.listaBorrar) return borrarLista(b.dataset.listaBorrar, b);
     if (b.dataset.acc) return accion(b.dataset.acc, b);
     if (b.dataset.ancho) { raiz.querySelectorAll(".co-ancho button").forEach(function (o) { o.setAttribute("aria-pressed", String(o === b)); }); q("#co-marco").classList.toggle("movil", b.dataset.ancho === "movil"); setTimeout(alto, 300); }
   });
   document.addEventListener("input", function (e) {
-    var d = raiz && e.target.closest && e.target.closest(".co-campo"); if (!d || !raiz.contains(d) || e.target.type === "file") return;
+    if (e.target.id === "co-l-texto") return contarPegado();
+    var d = raiz && e.target.closest && e.target.closest(".co-campo[data-clave]"); if (!d || !raiz.contains(d) || e.target.type === "file") return;
     cambio(d.dataset.clave, e.target.value);
   });
   document.addEventListener("change", async function (e) {
     if (!raiz || !raiz.contains(e.target)) return;
+    if (e.target.id === "co-l-archivo" && e.target.files[0]) { q("#co-l-texto").value = await e.target.files[0].text(); e.target.value = ""; return contarPegado(); }
     if (e.target.type === "file" && e.target.files[0]) return subirFoto(e.target.closest(".co-campo").dataset.clave, e.target.files[0]);
     if (e.target.dataset.aprob) {
       var r = await sb.rpc("correos_aprobador", { p_email: e.target.dataset.aprob, p_puede: e.target.checked });
       if (r.error) { e.target.checked = !e.target.checked; msg(error(r.error), true); } else { msg("Guardado"); await cargar(); }
     }
   });
-  document.addEventListener("submit", function (e) { if (e.target.id === "co-form") e.preventDefault(); });
+  document.addEventListener("submit", function (e) {
+    if (e.target.id === "co-form") e.preventDefault();
+    if (e.target.id === "co-lista-form") { e.preventDefault(); guardarLista(); }
+  });
   window.addEventListener("resize", function () { if (abierto) alto(); });
   window.addEventListener("beforeunload", function (e) { if (sucio) { guardar(); e.preventDefault(); e.returnValue = ""; } });
 

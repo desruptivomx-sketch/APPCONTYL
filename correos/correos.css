@@ -62,3 +62,14 @@
 .co-pl-pie{padding:12px 14px 14px;display:flex;flex-direction:column;gap:4px;align-items:flex-start}
 .co-pl-pie b{color:var(--gris)}
 .co-pl-pie small{color:var(--chocolate);font-size:12.5px;margin-bottom:8px}
+
+/* Destinatarios y envío */
+.co-fila{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-top:10px}
+.co-nueva{margin-top:14px;padding-top:4px;border-top:1px solid var(--linea)}
+.co-caja .co-lista{margin-top:10px;background:#fff;border:1px solid var(--linea);border-radius:6px;padding:0 10px}
+.co-caja .co-lista li:last-child{border-bottom:0}
+.co-archivo{position:relative;overflow:hidden}
+.co-archivo input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.co-prog .co-campo{margin-top:0;min-width:200px}
+.co-prog select,.co-prog input{width:100%;font:inherit;font-size:14px;min-height:38px;border:1px solid var(--rosa);border-radius:6px;padding:6px 8px;background:#fff;color:var(--gris)}
+.co-caja + .co-ed{margin-top:16px}
