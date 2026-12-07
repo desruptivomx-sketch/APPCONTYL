@@ -84,6 +84,8 @@ window.Correos = (function () {
     datos = r.data; subirRecursos();
     var r2 = await sb.rpc("correos_envio_inicio");
     envio = r2.error ? { ajustes: datos.ajustes || {}, listas: [], avance: {} } : r2.data;
+    historial = null;
+    if (datos.aprobador) { var r3 = await sb.rpc("correos_enviados", { p_limite: 500 }); if (!r3.error) historial = r3.data; }
   }
 
   /* Las fotos de ejemplo de cada plantilla viven en el repositorio; la primera vez se copian al almacén público. */
@@ -104,23 +106,106 @@ window.Correos = (function () {
   function plantillaDe(c) { return datos.plantillas.find(function (p) { return p.clave === c.plantilla; }); }
 
   /* ---------- Lista ---------- */
+  var seccion = "inicio", filtro = "todos", busca = "", desplegados = {};
+  var ESTADO_ENVIO = { enviado: "Enviado", pendiente: "Pendiente", enviando: "Saliendo", fallido: "Falló", cancelado: "Cancelado" };
+
+  function quien(c) {
+    return c.estado === "aprobado" ? "Aprobó " + nom(c.aprobado_por) + " · " + fecha(c.aprobado_en) : "Editó " + nom(c.editado_por || c.autor) + " · " + fecha(c.actualizado_en);
+  }
+  function filaCorreo(c) {
+    var av = (envio.avance || {})[c.id];
+    return '<li><div class="grow"><b>' + esc(c.asunto || "Sin asunto") + "</b><small>" + esc(quien(c)) + (av && av.enviados ? " · " + av.enviados + " enviados" : "") + (av && av.pendientes ? " · " + av.pendientes + " por salir" : "") + '</small></div><span class="co-chip ' + c.estado + '">' + ETIQUETA[c.estado] + '</span><button class="btn ghost small" type="button" data-abrir="' + c.id + '">Abrir</button></li>';
+  }
+  function situacion(f) {
+    if (f.entrega === "queja") return { t: "Marcó spam", c: "mal" };
+    if (f.entrega === "rebote") return { t: "Rebotó", c: "mal" };
+    if (f.estado === "enviado") return { t: f.entrega === "entregado" ? "Entregado" : "Enviado", c: "aprobado" };
+    if (f.estado === "fallido") return { t: "Falló", c: "mal" };
+    if (f.estado === "cancelado") return { t: "Cancelado", c: "" };
+    return { t: ESTADO_ENVIO[f.estado] || f.estado, c: "listo" };
+  }
+  function filaEnvio(f, conCorreo) {
+    var st = situacion(f), cuando = f.enviado_en ? fecha(f.enviado_en) : "Programado: " + fecha(f.programado_para);
+    return "<tr><td><b>" + esc(f.nombre || f.email) + "</b>" + (f.nombre ? "<small>" + esc(f.email) + "</small>" : "") + "</td>" + (conCorreo ? "<td>" + esc(f.asunto || "Sin asunto") + "</td>" : "") + "<td>" + esc(cuando) + '</td><td><span class="co-chip ' + st.c + '">' + st.t + "</span>" + (f.error && f.estado !== "enviado" ? "<small>" + esc(f.error) + "</small>" : "") + "</td></tr>";
+  }
+  function tabla(filas, conCorreo) {
+    return '<div class="co-tabla"><table><thead><tr><th>Destinatario</th>' + (conCorreo ? "<th>Correo</th>" : "") + "<th>Cuándo</th><th>Estado</th></tr></thead><tbody>" + filas.map(function (f) { return filaEnvio(f, conCorreo); }).join("") + "</tbody></table></div>";
+  }
+
+  /* ---------- Secciones ---------- */
+  function seccionInicio() {
+    var a = envio.ajustes || {}, pendientes = 0;
+    Object.keys(envio.avance || {}).forEach(function (k) { pendientes += envio.avance[k].pendientes || 0; });
+    var cifras = datos.aprobador ? '<div class="co-cifras"><div><b>' + (envio.enviados_hoy || 0) + '</b><span>enviados hoy, de ' + (a.tope_diario || 0) + '</span></div><div><b>' + pendientes + '</b><span>por salir</span></div><div><b>' + (historial ? historial.totales.enviados : 0) + "</b><span>enviados en total</span></div></div>" : "";
+    var recientes = datos.correos.slice(0, 3);
+    var tarjetas = recientes.map(function (c, i) {
+      return '<li class="co-pl"><div class="co-pl-mini" aria-hidden="true"><iframe tabindex="-1" data-mini-correo="' + i + '" title=""></iframe></div><div class="co-pl-pie"><span class="co-chip ' + c.estado + '">' + ETIQUETA[c.estado] + "</span><b>" + esc(c.asunto || "Sin asunto") + "</b><small>" + esc(quien(c)) + '</small><button class="btn ghost small" type="button" data-abrir="' + c.id + '">Abrir</button></div></li>';
+    }).join("");
+    var ultimos = historial && historial.filas.length ? '<div class="co-titulo"><h3>Últimos envíos</h3><button class="link" type="button" data-sec="enviados">Ver todos</button></div>' + tabla(historial.filas.slice(0, 5), true) : "";
+    return cifras + '<div class="co-titulo"><h3>Correos recientes</h3>' + (datos.correos.length > 3 ? '<button class="link" type="button" data-sec="correos">Ver los ' + datos.correos.length + "</button>" : "") + "</div>" +
+      (recientes.length ? '<ul class="co-pls">' + tarjetas + "</ul>" : '<div class="co-vacio"><p>Aún no hay correos. Empieza uno con “+ Nuevo correo”.</p></div>') + ultimos;
+  }
+
+  function seccionCorreos() {
+    var cuenta = function (e) { return datos.correos.filter(function (c) { return c.estado === e; }).length; };
+    var grupos = [["todos", "Todos (" + datos.correos.length + ")"], ["borrador", "Borradores (" + cuenta("borrador") + ")"], ["listo", "Listos (" + cuenta("listo") + ")"], ["aprobado", "Aprobados (" + cuenta("aprobado") + ")"]];
+    var lista = datos.correos.filter(function (c) { return filtro === "todos" || c.estado === filtro; });
+    return '<div class="co-fila co-filtros"><div class="co-ancho" role="group" aria-label="Filtrar por estado">' + grupos.map(function (g) { return '<button type="button" data-filtro="' + g[0] + '" aria-pressed="' + (filtro === g[0]) + '">' + g[1] + "</button>"; }).join("") + "</div></div>" +
+      (lista.length ? '<ul class="co-lista">' + lista.map(filaCorreo).join("") + "</ul>" : '<div class="co-vacio"><p>No hay correos en este grupo.</p></div>');
+  }
+
+  /* Enviados: un bloque por correo, con su resultado; los destinatarios se despliegan. */
+  function seccionEnviados() {
+    if (!historial || !historial.filas.length) return '<div class="co-vacio"><p>Todavía no se ha enviado ni programado ningún correo.</p></div>';
+    var buscador = '<div class="co-fila co-filtros"><input type="search" id="co-busca" placeholder="Buscar a una persona por correo o nombre" aria-label="Buscar destinatario" value="' + esc(busca) + '"></div>';
+    var b = busca.trim().toLowerCase();
+    if (b) {
+      var halladas = historial.filas.filter(function (f) { return (f.email + " " + (f.nombre || "")).toLowerCase().indexOf(b) >= 0; });
+      return buscador + (halladas.length ? tabla(halladas, true) : '<div class="co-vacio"><p>Nadie con ese correo o nombre ha recibido correos.</p></div>');
+    }
+    var orden = [], por = {};
+    historial.filas.forEach(function (f) { if (!por[f.correo_id]) { por[f.correo_id] = []; orden.push(f.correo_id); } por[f.correo_id].push(f); });
+    return buscador + orden.map(function (id) {
+      var fs = por[id], n = { entregado: 0, enviado: 0, pendiente: 0, problema: 0, cancelado: 0 }, ultimo = null;
+      fs.forEach(function (f) {
+        if (f.entrega === "queja" || f.entrega === "rebote" || f.estado === "fallido") n.problema++;
+        else if (f.estado === "enviado") n[f.entrega === "entregado" ? "entregado" : "enviado"]++;
+        else if (f.estado === "cancelado") n.cancelado++; else n.pendiente++;
+        if (f.enviado_en && (!ultimo || f.enviado_en > ultimo)) ultimo = f.enviado_en;
+      });
+      var chips = [[n.entregado, "entregado", "entregados", "aprobado"], [n.enviado, "enviado, sin confirmar", "enviados, sin confirmar", "aprobado"], [n.pendiente, "por salir", "por salir", "listo"], [n.problema, "con problema", "con problema", "mal"], [n.cancelado, "cancelado", "cancelados", ""]]
+        .filter(function (x) { return x[0]; }).map(function (x) { return '<span class="co-chip ' + x[3] + '">' + x[0] + " " + (x[0] === 1 ? x[1] : x[2]) + "</span>"; }).join(" ");
+      var abiertoG = !!desplegados[id];
+      return '<section class="co-envio"><div class="co-envio-cab"><div class="grow"><b>' + esc(fs[0].asunto || "Sin asunto") + "</b><small>" + (ultimo ? "Último envío: " + esc(fecha(ultimo)) : "Aún no sale") + " · " + fs.length + (fs.length === 1 ? " destinatario" : " destinatarios") + '</small><div class="co-chips">' + chips + '</div></div><button class="btn ghost small" type="button" data-grupo="' + id + '" aria-expanded="' + abiertoG + '">' + (abiertoG ? "Ocultar destinatarios" : "Ver destinatarios") + "</button></div>" + (abiertoG ? tabla(fs, false) : "") + "</section>";
+    }).join("") + (historial.filas.length >= 500 ? '<p class="co-sub">Se muestran los 500 envíos más recientes.</p>' : "");
+  }
+
+  function seccionAjustes() {
+    var aprob = '<section class="co-caja"><h3>Quién puede aprobar</h3><p class="co-sub">Cualquiera del equipo redacta y se envía pruebas. Solo estas personas aprueban un correo, crean listas y programan envíos.</p>' +
+      datos.equipo.map(function (m) { var si = m.admin || datos.aprobadores.indexOf(m.email) >= 0; return '<label><input type="checkbox" data-aprob="' + esc(m.email) + '"' + (si ? " checked" : "") + (m.admin ? " disabled" : "") + "> " + esc(m.nombre || m.email) + (m.admin ? " (administra)" : "") + "</label>"; }).join("") + "</section>";
+    return cajaMotor() + aprob;
+  }
+
   function pintarLista() {
     var a = Object.assign({}, datos.ajustes, envio.ajustes);
-    var estado = textoMotor();
-    var filas = datos.correos.map(function (c) {
-      var quien = c.estado === "aprobado" ? "Aprobó " + nom(c.aprobado_por) + " · " + fecha(c.aprobado_en) : "Editó " + nom(c.editado_por || c.autor) + " · " + fecha(c.actualizado_en);
-      return '<li><div class="grow"><b>' + esc(c.asunto || "Sin asunto") + "</b><small>" + esc(quien) + (c.enviados ? " · " + c.enviados + " enviados" : "") + '</small></div><span class="co-chip ' + c.estado + '">' + ETIQUETA[c.estado] + '</span><button class="btn ghost small" type="button" data-abrir="' + c.id + '">Abrir</button></li>';
-    }).join("");
-    var nueva = datos.plantillas.length
-      ? '<button class="btn small" type="button" id="co-nuevo">+ Nuevo correo</button>'
-      : "";
-    var aprob = datos.admin ? '<section class="co-caja"><h3>Quién puede aprobar</h3><p class="co-sub">Cualquiera del equipo redacta y se envía pruebas. Solo estas personas aprueban un correo para envío.</p>' +
-      datos.equipo.map(function (m) { var si = m.admin || datos.aprobadores.indexOf(m.email) >= 0; return '<label><input type="checkbox" data-aprob="' + esc(m.email) + '"' + (si ? " checked" : "") + (m.admin ? " disabled" : "") + "> " + esc(m.nombre || m.email) + (m.admin ? " (administra)" : "") + "</label>"; }).join("") + "</section>" : "";
-    var verEnviados = datos.aprobador ? '<button class="btn ghost small" type="button" data-acc="enviados">Enviados</button>' : "";
-    raiz.innerHTML = '<div class="co-cab"><div><h2>Correos</h2><p class="co-sub">Remitente: ' + esc(a.remitente || "") + " · " + esc(estado) + '</p></div><div class="co-fila" style="margin:0">' + verEnviados + nueva + "</div></div>" +
-      (datos.correos.length ? '<ul class="co-lista">' + filas + "</ul>" : '<div class="co-vacio"><p>Aún no hay correos. Empieza uno sobre la plantilla aprobada.</p></div>') +
-      '<p class="co-msg" id="co-msg" role="status"></p>' + cajaListas() + cajaMotor() + aprob;
+    var secs = [["inicio", "Inicio"], ["correos", "Correos"]];
+    if (datos.aprobador) secs.push(["enviados", "Enviados"], ["destinatarios", "Destinatarios"]);
+    if (datos.admin) secs.push(["ajustes", "Ajustes"]);
+    if (!secs.some(function (x) { return x[0] === seccion; })) seccion = "inicio";
+    var cuerpo = seccion === "correos" ? seccionCorreos() : seccion === "enviados" ? seccionEnviados() : seccion === "destinatarios" ? cajaListas() : seccion === "ajustes" ? seccionAjustes() : seccionInicio();
+    var viejo = q("#co-busca"), teniaFoco = viejo && document.activeElement === viejo;
+    var motorChip = a.pausado ? ["En pausa", "listo"] : a.modo === "prueba" ? ["Modo prueba", "listo"] : ["Envíos activos", "aprobado"];
+    raiz.innerHTML = '<div class="co-cab"><div><h2>Correos</h2><p class="co-sub">Remitente: ' + esc(a.remitente || "") + ' <span class="co-chip ' + motorChip[1] + '">' + motorChip[0] + "</span></p></div>" +
+      (datos.plantillas.length ? '<button class="btn" type="button" id="co-nuevo">+ Nuevo correo</button>' : "") + "</div>" +
+      '<nav class="co-nav" aria-label="Secciones de Correos">' + secs.map(function (x) { return '<button type="button" data-sec="' + x[0] + '"' + (seccion === x[0] ? ' aria-current="page"' : "") + ">" + x[1] + "</button>"; }).join("") + "</nav>" +
+      '<p class="co-msg" id="co-msg" role="status"></p>' + cuerpo;
+    raiz.querySelectorAll("iframe[data-mini-correo]").forEach(function (f) {
+      var c = datos.correos[Number(f.dataset.miniCorreo)], p = plantillaDe(c); if (!p) return;
+      var v = {}; p.campos.forEach(function (k) { var x = (c.contenido || {})[k.clave]; v[k.clave] = typeof x === "string" && x.trim() ? x : k.ejemplo; });
+      try { f.srcdoc = render(p.html, p.campos, v).split("{{URL_BAJA}}").join("#"); } catch (e) {}
+    });
     contarPegado();
+    if (teniaFoco) { var nb = q("#co-busca"); if (nb) { nb.focus(); nb.setSelectionRange(busca.length, busca.length); } }
   }
 
   function textoMotor() {
@@ -234,42 +319,7 @@ window.Correos = (function () {
   }
 
 
-  /* ---------- Enviados ---------- */
-  var historial = null, filtro = "todos", busca = "";
-  var ESTADO_ENVIO = { enviado: "Enviado", pendiente: "Pendiente", enviando: "Saliendo", fallido: "Falló", cancelado: "Cancelado" };
-  function situacion(f) {
-    if (f.entrega === "queja") return { t: "Marcó spam", c: "mal" };
-    if (f.entrega === "rebote") return { t: "Rebotó", c: "mal" };
-    if (f.estado === "enviado") return { t: f.entrega === "entregado" ? "Entregado" : "Enviado", c: "aprobado" };
-    if (f.estado === "fallido") return { t: "Falló", c: "mal" };
-    if (f.estado === "cancelado") return { t: "Cancelado", c: "" };
-    return { t: ESTADO_ENVIO[f.estado] || f.estado, c: "listo" };
-  }
-  async function verEnviados() {
-    eligiendo = true; msg("Cargando…");
-    var r = await sb.rpc("correos_enviados", { p_limite: 500 });
-    if (r.error) { eligiendo = false; return msg(error(r.error), true); }
-    historial = r.data; filtro = "todos"; busca = ""; pintarEnviados(); window.scrollTo(0, 0);
-  }
-  function pintarEnviados() {
-    var t = historial.totales, grupos = [["todos", "Todos"], ["enviado", "Enviados (" + t.enviados + ")"], ["pendiente", "Pendientes (" + t.pendientes + ")"], ["fallido", "Fallidos (" + t.fallidos + ")"], ["cancelado", "Cancelados (" + t.cancelados + ")"]];
-    var b = busca.trim().toLowerCase();
-    var filas = historial.filas.filter(function (f) {
-      var e = f.estado === "enviando" ? "pendiente" : f.estado;
-      return (filtro === "todos" || e === filtro) && (!b || (f.email + " " + (f.nombre || "") + " " + (f.asunto || "")).toLowerCase().indexOf(b) >= 0);
-    });
-    var cuerpo = filas.map(function (f) {
-      var s = situacion(f), cuando = f.enviado_en ? fecha(f.enviado_en) : "Programado: " + fecha(f.programado_para);
-      return "<tr><td><b>" + esc(f.nombre || f.email) + "</b>" + (f.nombre ? "<small>" + esc(f.email) + "</small>" : "") + "</td><td>" + esc(f.asunto || "Sin asunto") + (f.es_prueba ? ' <span class="co-chip">Prueba</span>' : "") + "</td><td>" + esc(cuando) + '</td><td><span class="co-chip ' + s.c + '">' + s.t + "</span>" + (f.error && f.estado !== "enviado" ? "<small>" + esc(f.error) + "</small>" : "") + "</td></tr>";
-    }).join("");
-    var viejo = q("#co-busca"), teniaFoco = viejo && document.activeElement === viejo;
-    raiz.innerHTML = '<div class="co-barra"><button class="btn ghost small" type="button" data-acc="lista">← Correos</button><span class="co-msg grow" id="co-msg" role="status"></span></div>' +
-      '<div class="co-cab"><div><h2>Enviados</h2><p class="co-sub">A quién se le envió cada correo y cómo terminó. Se muestran los ' + historial.filas.length + ' más recientes.</p></div></div>' +
-      '<div class="co-fila co-filtros"><div class="co-ancho" role="group" aria-label="Filtrar por estado">' + grupos.map(function (g) { return '<button type="button" data-filtro="' + g[0] + '" aria-pressed="' + (filtro === g[0]) + '">' + g[1] + "</button>"; }).join("") + '</div><input type="search" id="co-busca" placeholder="Buscar correo, nombre o asunto" aria-label="Buscar" value="' + esc(busca) + '"></div>' +
-      (filas.length ? '<div class="co-tabla"><table><thead><tr><th>Destinatario</th><th>Correo</th><th>Cuándo</th><th>Estado</th></tr></thead><tbody>' + cuerpo + "</tbody></table></div>"
-        : '<div class="co-vacio"><p>' + (historial.filas.length ? "Nada coincide con ese filtro." : "Todavía no se ha enviado ni programado ningún correo.") + "</p></div>");
-    if (teniaFoco) { var n = q("#co-busca"); n.focus(); n.setSelectionRange(busca.length, busca.length); }
-  }
+  var historial = null;
 
   /* ---------- Elegir plantilla ---------- */
   function nuevo() {
@@ -465,8 +515,9 @@ window.Correos = (function () {
     if (b.dataset.abrir) return abrir(b.dataset.abrir);
     if (b.dataset.plantilla) return crear(b.dataset.plantilla, b);
     if (b.dataset.acc === "lista") { eligiendo = false; return pintarLista(); }
-    if (b.dataset.acc === "enviados") return verEnviados();
-    if (b.dataset.filtro) { filtro = b.dataset.filtro; return pintarEnviados(); }
+    if (b.dataset.sec) { seccion = b.dataset.sec; busca = ""; pintarLista(); return window.scrollTo(0, 0); }
+    if (b.dataset.filtro) { filtro = b.dataset.filtro; return pintarLista(); }
+    if (b.dataset.grupo) { desplegados[b.dataset.grupo] = !desplegados[b.dataset.grupo]; return pintarLista(); }
     if (b.dataset.motor) return motor(b.dataset.motor, b);
     if (b.dataset.listaBorrar) return borrarLista(b.dataset.listaBorrar, b);
     if (b.dataset.acc) return accion(b.dataset.acc, b);
@@ -474,7 +525,7 @@ window.Correos = (function () {
   });
   document.addEventListener("input", function (e) {
     if (e.target.id === "co-l-texto") return contarPegado();
-    if (e.target.id === "co-busca") { busca = e.target.value; return pintarEnviados(); }
+    if (e.target.id === "co-busca") { busca = e.target.value; return pintarLista(); }
     if (e.target.id === "co-directo") { var nd = leerContactos(e.target.value).length; q("#co-directo-n").textContent = nd ? nd + (nd === 1 ? " correo" : " correos") : ""; return; }
     var d = raiz && e.target.closest && e.target.closest(".co-campo[data-clave]"); if (!d || !raiz.contains(d) || e.target.type === "file") return;
     cambio(d.dataset.clave, e.target.value);
