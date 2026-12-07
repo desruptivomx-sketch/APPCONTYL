@@ -202,7 +202,7 @@ window.Correos = (function () {
     raiz.querySelectorAll("iframe[data-mini-correo]").forEach(function (f) {
       var c = datos.correos[Number(f.dataset.miniCorreo)], p = plantillaDe(c); if (!p) return;
       var v = {}; p.campos.forEach(function (k) { var x = (c.contenido || {})[k.clave]; v[k.clave] = typeof x === "string" && x.trim() ? x : k.ejemplo; });
-      try { f.srcdoc = render(p.html, p.campos, v).split("{{URL_BAJA}}").join("#"); } catch (e) {}
+      try { f.srcdoc = render(p.html, p.campos, v).split("{{URL_BAJA}}").join("#").split("{{NOMBRE}}").join("Emma"); } catch (e) {}
     });
     contarPegado();
     if (teniaFoco) { var nb = q("#co-busca"); if (nb) { nb.focus(); nb.setSelectionRange(busca.length, busca.length); } }
@@ -332,7 +332,7 @@ window.Correos = (function () {
     raiz.querySelectorAll("iframe[data-mini]").forEach(function (f) {
       var p = datos.plantillas[Number(f.dataset.mini)], v = {};
       p.campos.forEach(function (c) { v[c.clave] = c.ejemplo; });
-      try { f.srcdoc = render(p.html, p.campos, v).split("{{URL_BAJA}}").join("#"); } catch (e) {}
+      try { f.srcdoc = render(p.html, p.campos, v).split("{{URL_BAJA}}").join("#").split("{{NOMBRE}}").join("Emma"); } catch (e) {}
     });
     window.scrollTo(0, 0);
   }
@@ -408,7 +408,7 @@ window.Correos = (function () {
     if (html === ultimoHtml) return; ultimoHtml = html;
     var f = q("#co-iframe");
     f.onload = function () { alto(); Array.prototype.forEach.call(f.contentDocument.images, function (i) { i.addEventListener("load", alto); }); };
-    f.srcdoc = html.replace("<head>", '<head><base target="_blank">').split("{{URL_BAJA}}").join("#");
+    f.srcdoc = html.replace("<head>", '<head><base target="_blank">').split("{{URL_BAJA}}").join("#").split("{{NOMBRE}}").join("Emma");
   }
 
   function cambio(clave, valor) {
