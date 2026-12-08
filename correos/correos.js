@@ -196,7 +196,7 @@ window.Correos = (function () {
     var viejo = q("#co-busca"), teniaFoco = viejo && document.activeElement === viejo;
     var motorChip = a.pausado ? ["En pausa", "listo"] : a.modo === "prueba" ? ["Modo prueba", "listo"] : ["Envíos activos", "aprobado"];
     raiz.innerHTML = '<div class="co-cab"><div><h2>Correos</h2><p class="co-sub">Remitente: ' + esc(a.remitente || "") + ' <span class="co-chip ' + motorChip[1] + '">' + motorChip[0] + "</span></p></div>" +
-      (datos.plantillas.length ? '<button class="btn" type="button" id="co-nuevo">+ Nuevo correo</button>' : "") + "</div>" +
+      (datos.plantillas.some(function (p) { return !p.retirada; }) ? '<button class="btn" type="button" id="co-nuevo">+ Nuevo correo</button>' : "") + "</div>" +
       '<nav class="co-nav" aria-label="Secciones de Correos">' + secs.map(function (x) { return '<button type="button" data-sec="' + x[0] + '"' + (seccion === x[0] ? ' aria-current="page"' : "") + ">" + x[1] + "</button>"; }).join("") + "</nav>" +
       '<p class="co-msg" id="co-msg" role="status"></p>' + cuerpo;
     raiz.querySelectorAll("iframe[data-mini-correo]").forEach(function (f) {
@@ -325,16 +325,26 @@ window.Correos = (function () {
   function nuevo() {
     eligiendo = true;
     var tarjetas = datos.plantillas.map(function (p, i) {
-      return '<li class="co-pl"><div class="co-pl-mini" aria-hidden="true"><iframe tabindex="-1" data-mini="' + i + '" title=""></iframe></div><div class="co-pl-pie"><b>' + esc(p.nombre) + "</b><small>" + p.campos.length + ' campos editables: textos, enlaces y fotos</small><button class="btn small" type="button" data-plantilla="' + esc(p.clave) + '">Usar esta plantilla</button></div></li>';
+      if (p.retirada) return "";
+      return '<li class="co-pl"><div class="co-pl-mini" aria-hidden="true"><iframe tabindex="-1" data-mini="' + i + '" title=""></iframe></div><div class="co-pl-pie"><b>' + esc(p.nombre) + "</b><small>" + p.campos.length + ' campos editables: textos, enlaces y fotos</small><button class="btn small" type="button" data-plantilla="' + esc(p.clave) + '">Usar esta plantilla</button>' + (datos.admin ? '<button class="btn ghost small" type="button" data-plantilla-borrar="' + esc(p.clave) + '">Eliminar plantilla</button>' : "") + "</div></li>";
     }).join("");
     raiz.innerHTML = '<div class="co-barra"><button class="btn ghost small" type="button" data-acc="lista">← Correos</button><span class="co-msg grow" id="co-msg" role="status"></span></div>' +
-      '<div class="co-cab"><div><h2>Elige una plantilla</h2><p class="co-sub">Cada plantilla es un diseño aprobado: cambias el contenido, no la forma.</p></div></div><ul class="co-pls">' + tarjetas + "</ul>";
+      '<div class="co-cab"><div><h2>Elige una plantilla</h2><p class="co-sub">Cada plantilla es un diseño aprobado: cambias el contenido, no la forma.</p></div></div><ul class="co-pls">' + (tarjetas || '<li class="co-sub">No hay plantillas instaladas.</li>') + "</ul>";
     raiz.querySelectorAll("iframe[data-mini]").forEach(function (f) {
       var p = datos.plantillas[Number(f.dataset.mini)], v = {};
       p.campos.forEach(function (c) { v[c.clave] = c.ejemplo; });
       try { f.srcdoc = render(p.html, p.campos, v).split("{{URL_BAJA}}").join("#").split("{{NOMBRE}}").join("Emma"); } catch (e) {}
     });
     window.scrollTo(0, 0);
+  }
+
+  async function borrarPlantilla(clave, boton) {
+    if (!dosToques(boton, "¿Eliminar? Toca otra vez")) return;
+    boton.disabled = true;
+    var r = await sb.rpc("correos_plantilla_eliminar", { p_clave: clave });
+    if (r.error) { boton.disabled = false; return msg(error(r.error), true); }
+    await cargar(); nuevo();
+    msg(r.data ? "Plantilla eliminada." : "Plantilla eliminada. Los correos ya hechos con ella se conservan.");
   }
 
   async function crear(clave, boton) {
@@ -514,6 +524,7 @@ window.Correos = (function () {
     if (b.id === "co-nuevo") return nuevo();
     if (b.dataset.abrir) return abrir(b.dataset.abrir);
     if (b.dataset.plantilla) return crear(b.dataset.plantilla, b);
+    if (b.dataset.plantillaBorrar) return borrarPlantilla(b.dataset.plantillaBorrar, b);
     if (b.dataset.acc === "lista") { eligiendo = false; return pintarLista(); }
     if (b.dataset.sec) { seccion = b.dataset.sec; busca = ""; pintarLista(); return window.scrollTo(0, 0); }
     if (b.dataset.filtro) { filtro = b.dataset.filtro; return pintarLista(); }
